@@ -10,6 +10,7 @@ import {
   startProgram,
   getUserProgress,
   getProgramProgress,
+  getProgramOutline,
   getTodayQuiz,
   getDayQuiz,
   submitDayQuiz,
@@ -145,6 +146,8 @@ router.get("/my-progress", validateQuery(progressSchemas.listProgress), getUserP
  * @param   {string} programId - Program ID
  */
 router.get("/programs/:programId/progress", validateParams(programIdParam), getProgramProgress);
+
+router.get("/programs/:programId/outline", validateParams(programIdParam), getProgramOutline);
 
 /**
  * @route   GET /api/app/sos/programs/:programId/today-quiz

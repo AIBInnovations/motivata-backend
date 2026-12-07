@@ -15,6 +15,8 @@ import QoLFactor from "./schemas/qolFactor.schema.js";
 import QoLEntry from "./schemas/qolEntry.schema.js";
 import responseUtil from "../../utils/response.util.js";
 import { buildPaginationOptions, buildPaginationMeta } from "../shared/pagination.util.js";
+import { resolveFeatureAccess } from "../FeatureAccess/featureAccess.service.js";
+import { gatedFeatureKeyFor, programUserPhone } from "../FeatureAccess/programAccess.middleware.js";
 
 // ============================================
 // SOS PROGRAM CONTROLLERS (Admin)
@@ -602,6 +604,48 @@ export const getAvailablePrograms = async (req, res) => {
   } catch (error) {
     console.error("Get available programs error:", error);
     return responseUtil.internalError(res, "Failed to fetch programs", error.message);
+  }
+};
+
+export const getProgramOutline = async (req, res) => {
+  try {
+    const { programId } = req.params;
+
+    const program = await SOSProgram.findOne({ _id: programId, isActive: true })
+      .select("title type durationDays")
+      .lean();
+    if (!program) {
+      return responseUtil.notFound(res, "Program not found");
+    }
+
+    let locked = false;
+    const featureKey = gatedFeatureKeyFor(program.type);
+    if (featureKey && req.user?.userType !== "admin") {
+      const phone = await programUserPhone(req);
+      locked = phone ? !(await resolveFeatureAccess(featureKey, phone)).hasAccess : true;
+    }
+
+    const quizzes = await SOSQuiz.find({ programId, isActive: true, isDeleted: false })
+      .select("dayNumber title")
+      .lean();
+    const titleByDay = new Map(quizzes.map((q) => [q.dayNumber, q.title]));
+
+    const days = Array.from({ length: program.durationDays || 0 }, (_, i) => ({
+      dayNumber: i + 1,
+      title: titleByDay.get(i + 1) || `Day ${i + 1}`,
+    }));
+
+    return responseUtil.success(res, "Program outline fetched", {
+      programId: String(program._id),
+      title: program.title,
+      type: program.type,
+      durationDays: program.durationDays,
+      locked,
+      days,
+    });
+  } catch (error) {
+    console.error("Get program outline error:", error);
+    return responseUtil.internalError(res, "Failed to fetch program outline", error.message);
   }
 };
 
