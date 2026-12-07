@@ -170,7 +170,7 @@ export const createPost = async (req, res) => {
     // For User: select name, email
     // For Admin: select name, email (both have these fields)
     await post.populate([
-      { path: "author", select: "name email" },
+      { path: "author", select: "name" },
       { path: "club", select: "name thumbnail" },
     ]);
 
@@ -221,7 +221,7 @@ export const getFeed = async (req, res) => {
       Post.find(query)
         .populate({
           path: "author",
-          select: "name email isDeleted",
+          select: "name isDeleted",
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -290,7 +290,7 @@ export const getExploreFeed = async (req, res) => {
       Post.find(query)
         .populate({
           path: "author",
-          select: "name email isDeleted",
+          select: "name isDeleted",
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -360,7 +360,7 @@ export const getMyPosts = async (req, res) => {
 
     const [posts, totalCount] = await Promise.all([
       Post.find(query)
-        .populate("author", "name email")
+        .populate("author", "name")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(Number(limit)),
@@ -416,7 +416,7 @@ export const getUserPosts = async (req, res) => {
 
     const [posts, totalCount] = await Promise.all([
       Post.find(query)
-        .populate("author", "name email")
+        .populate("author", "name")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(Number(limit)),
@@ -479,7 +479,7 @@ export const getPostById = async (req, res) => {
 
     const post = await Post.findById(postId).populate({
       path: "author",
-      select: "name email isDeleted",
+      select: "name isDeleted",
     });
 
     if (!post) {
@@ -728,7 +728,7 @@ export const getPostLikers = async (req, res) => {
       Like.find({ post: postId })
         .populate({
           path: "user",
-          select: "name email followerCount followingCount postCount",
+          select: "name photoUrl followerCount followingCount postCount",
           match: { isDeleted: false },
         })
         .sort({ createdAt: -1 })
