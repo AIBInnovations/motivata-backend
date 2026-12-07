@@ -21,6 +21,8 @@ router.use(authenticate);
 
 router.delete("/weekly-updates/:id", deleteWeeklyUpdate);
 router.delete("/help-requests/:id", deleteHelpRequest);
+router.post("/help-requests/:id/resolve", resolveHelpRequest);
+router.post("/help-requests/:id/reopen", reopenHelpRequest);
 
 router.use(requireCommunityAccess);
 
@@ -29,7 +31,5 @@ router.get("/weekly-updates", listWeeklyUpdates);
 router.post("/weekly-updates", createWeeklyUpdate);
 router.get("/help-requests", listHelpRequests);
 router.post("/help-requests", createHelpRequest);
-router.post("/help-requests/:id/resolve", resolveHelpRequest);
-router.post("/help-requests/:id/reopen", reopenHelpRequest);
 
 export default router;

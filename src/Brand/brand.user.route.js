@@ -1,6 +1,7 @@
 import express from "express";
 import { listBrandsUser, listBrandCategoriesUser, getBrandUser } from "./brand.controller.js";
 import { authenticate } from "../../middleware/auth.middleware.js";
+import { requirePaidMember } from "../../middleware/membership.middleware.js";
 import {
   validateParams,
   validateQuery,
@@ -9,7 +10,7 @@ import {
 
 const router = express.Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePaidMember("Become a Doer to see the Members directory."));
 
 router.get("/", validateQuery(brandSchemas.listUser), listBrandsUser);
 
