@@ -32,17 +32,9 @@ export const resolveFeatureAccess = async (featureKey, phone) => {
     };
   }
 
-  const membership = await UserMembership.findOne({
-    phone: normalizedPhone,
-    isDeleted: false,
-    status: 'ACTIVE',
-    $or: [
-      { isLifetime: true },
-      { endDate: null },
-      { endDate: { $lte: new Date(1000) } },
-      { endDate: { $gte: new Date() } },
-    ],
-  }).populate('membershipPlanId');
+  const membership = normalizedPhone
+    ? await UserMembership.findActiveMembership(normalizedPhone)
+    : null;
 
   if (membership) {
     return {
