@@ -2,7 +2,7 @@ import JobPost, { liveJobFilter } from "../../schema/JobPost.schema.js";
 import JobApplication from "../../schema/JobApplication.schema.js";
 import User from "../../schema/User.schema.js";
 import responseUtil from "../../utils/response.util.js";
-import { getAccessTier } from "../../middleware/membership.middleware.js";
+import { getAccessTier, membershipRequired } from "../../middleware/membership.middleware.js";
 
 const JOB_TYPES = ["FULL_TIME", "PART_TIME", "INTERNSHIP", "CONTRACT", "FREELANCE"];
 
@@ -96,11 +96,21 @@ export const applyToJob = async (req, res) => {
 
     const tier = await getAccessTier(req.user);
     if (tier === "NONE") {
-      return responseUtil.forbidden(res, "Only Doers and Members can apply to opportunities. Become a Doer to apply.");
+      return membershipRequired(res, "Only Doers and Members can apply to opportunities. Become a Doer to apply.");
     }
 
-    if (!name?.trim() || !email?.trim() || !phone?.trim()) {
-      return responseUtil.badRequest(res, "Name, email, and phone are required");
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const cleanPhone = typeof phone === "string" ? phone.trim() : "";
+    const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    if (!cleanName || !cleanPhone) {
+      return responseUtil.badRequest(res, "Name and mobile number are required");
+    }
+    if (!/^\+?[0-9][0-9\s-]{6,18}$/.test(cleanPhone)) {
+      return responseUtil.badRequest(res, "Enter a valid mobile number");
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return responseUtil.badRequest(res, "Enter a valid email address or leave it empty");
     }
 
     const job = await JobPost.findOne({ _id: jobId, ...liveJobFilter() });
@@ -116,9 +126,9 @@ export const applyToJob = async (req, res) => {
     const application = new JobApplication({
       job: jobId,
       user: userId,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      phone: phone.trim(),
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
       coverLetter: coverLetter?.trim() || "",
       resumeUrl: resumeUrl?.trim() || "",
     });

@@ -5,7 +5,7 @@ const jobApplicationSchema = new mongoose.Schema(
     job: { type: mongoose.Schema.Types.ObjectId, ref: "JobPost", required: true, index: true },
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     name: { type: String, required: true, trim: true, maxlength: 200 },
-    email: { type: String, required: true, trim: true, lowercase: true },
+    email: { type: String, trim: true, lowercase: true, default: "" },
     phone: { type: String, required: true, trim: true, maxlength: 20 },
     coverLetter: { type: String, trim: true, maxlength: 3000, default: "" },
     resumeUrl: { type: String, trim: true, default: "" },
