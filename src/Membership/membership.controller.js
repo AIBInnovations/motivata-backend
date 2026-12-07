@@ -11,6 +11,7 @@ import User from "../../schema/User.schema.js";
 import responseUtil from "../../utils/response.util.js";
 import { razorpayInstance } from "../../utils/razorpay.util.js";
 import { validateCouponForType } from "../Enrollment/coupon.controller.js";
+import { getAccessTier } from "../../middleware/membership.middleware.js";
 
 // Helper function to normalize phone number
 const normalizePhone = (phone) => {
@@ -1573,7 +1574,21 @@ export const getMembershipStats = async (req, res) => {
   }
 };
 
+export const getMyAccess = async (req, res) => {
+  try {
+    const accessTier = await getAccessTier(req.user);
+    return responseUtil.success(res, "Access tier fetched", {
+      accessTier,
+      isPaid: accessTier !== "NONE",
+    });
+  } catch (error) {
+    console.error("[MY-ACCESS] Error:", error);
+    return responseUtil.internalError(res, "Failed to fetch access tier", error.message);
+  }
+};
+
 export default {
+  getMyAccess,
   createMembershipPlan,
   getAllMembershipPlans,
   getMembershipPlanById,
