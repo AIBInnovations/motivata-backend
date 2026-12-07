@@ -2,6 +2,7 @@ import Post from "../../schema/Post.schema.js";
 import Club from "../../schema/Club.schema.js";
 import User from "../../schema/User.schema.js";
 import Event from "../../schema/Event.schema.js";
+import Challenge from "../Challenge/challenge.schema.js";
 import responseUtil from "../../utils/response.util.js";
 import {
   buildPostShare,
@@ -9,6 +10,7 @@ import {
   buildClubShare,
   buildUserShare,
   buildGenericShare,
+  buildChallengeShare,
   isShareablePost,
   isGenericPost,
 } from "../../utils/shareMeta.util.js";
@@ -98,6 +100,31 @@ export const getUserShareMeta = async (req, res) => {
     return send(res, buildUserShare(user));
   } catch (error) {
     console.error("[SHARE] User share meta error:", error);
+    return responseUtil.internalError(res, "Failed to fetch share details");
+  }
+};
+
+export const loadChallengeShare = async (challengeId, ref) => {
+  if (!OBJECT_ID.test(String(challengeId || ""))) return null;
+  const challenge = await Challenge.findOne({ _id: challengeId, isActive: true, isDeleted: false })
+    .select("title description imageUrl")
+    .lean();
+  if (!challenge) return null;
+  const sharer = OBJECT_ID.test(String(ref || ""))
+    ? await User.findOne({ _id: ref, isDeleted: { $ne: true } })
+        .select("name photoUrl privacySettings")
+        .lean()
+    : null;
+  return buildChallengeShare(challenge, sharer);
+};
+
+export const getChallengeShareMeta = async (req, res) => {
+  try {
+    const share = await loadChallengeShare(req.params.id, req.query.ref);
+    if (!share) return notFound(res);
+    return send(res, share);
+  } catch (error) {
+    console.error("[SHARE] Challenge share meta error:", error);
     return responseUtil.internalError(res, "Failed to fetch share details");
   }
 };
