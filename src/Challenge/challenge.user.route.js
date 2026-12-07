@@ -34,6 +34,7 @@ import {
   getMyRewards,
 } from "./challengeReward.controller.js";
 import { challengeRewardSchemas } from "./challengeReward.validation.js";
+import { requirePaidMember } from "../../middleware/membership.middleware.js";
 
 /** @type {express.Router} */
 const router = express.Router();
@@ -112,6 +113,7 @@ router.get("/rewards/mine", getMyRewards);
  */
 router.post(
   "/rewards/:rewardId/claim",
+  requirePaidMember("Become a Doer to claim challenge rewards."),
   validateParams(challengeRewardSchemas.rewardId),
   claimReward
 );
@@ -135,7 +137,12 @@ router.get("/:challengeId/progress", validateParams(challengeSchemas.challengeId
  * @desc    Notify the user's connections taking this challenge to update their progress
  * @access  User (authenticated)
  */
-router.post("/:challengeId/nudge", validateParams(challengeSchemas.challengeId), nudgeConnections);
+router.post(
+  "/:challengeId/nudge",
+  requirePaidMember("Become a Doer to nudge your friends."),
+  validateParams(challengeSchemas.challengeId),
+  nudgeConnections
+);
 
 /**
  * @route   POST /api/app/challenges/:challengeId/complete-day

@@ -35,7 +35,7 @@ const paginationOf = (page, limit, totalCount) => {
 const requireDoerOrMember = async (req, res) => {
   const tier = await getAccessTier(req.user);
   if (tier === "NONE") {
-    responseUtil.forbidden(res, "Only Doers and Members can post here. Become a Doer to join in.");
+    responseUtil.forbidden(res, "Only Doers and Members can post here. Become a Doer to join in.", "MEMBERSHIP_REQUIRED");
     return null;
   }
   return tier;
