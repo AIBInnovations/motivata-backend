@@ -7,6 +7,7 @@ import express from "express";
 import Joi from "joi";
 import axios from "axios";
 import crypto from "crypto";
+import mongoose from "mongoose";
 import { getAvailableSlots } from "./calendly.controller.js";
 import { optionalAuth, authenticate } from "../../middleware/auth.middleware.js";
 import User from "../../schema/User.schema.js";
@@ -16,31 +17,17 @@ import {
 } from "../../middleware/validation.middleware.js";
 import SessionBooking from "../../schema/SessionBooking.schema.js";
 import UserSOSProgress from "../Quiz/schemas/userSOSProgress.schema.js";
+import {
+  calendlyJoinUrl,
+  fetchCalendlyInviteeDetails,
+  sameCalendlyInvitee,
+  scheduleBookingFromCalendly,
+  syncBookingsWithCalendlyEvents,
+} from "../../utils/calendlyBooking.util.js";
 
-/**
- * Fetch scheduled event start time from Calendly API using invitee UUID.
- * Requires CALENDLY_PAT in .env. Falls back to current time if unavailable.
- */
-const fetchScheduledTime = async (inviteeUuid) => {
-  const pat = process.env.CALENDLY_PAT;
-  if (!pat || !inviteeUuid) return null;
-  try {
-    const { data } = await axios.get(
-      `https://api.calendly.com/event_invitees/${inviteeUuid}`,
-      { headers: { Authorization: `Bearer ${pat}` }, timeout: 5000 }
-    );
-    const eventUri = data?.resource?.event;
-    if (!eventUri) return null;
-    // Fetch the scheduled event to get start_time
-    const { data: eventData } = await axios.get(eventUri, {
-      headers: { Authorization: `Bearer ${pat}` }, timeout: 5000,
-    });
-    return eventData?.resource?.start_time ? new Date(eventData.resource.start_time) : null;
-  } catch (err) {
-    console.warn("[CALENDLY-CALLBACK] Could not fetch scheduled time from API:", err.message);
-    return null;
-  }
-};
+const fetchInviteeDetails = fetchCalendlyInviteeDetails;
+
+const fetchScheduledTime = async (inviteeUuid) => (await fetchInviteeDetails(inviteeUuid))?.startTime || null;
 
 /** @type {express.Router} */
 const router = express.Router();
@@ -127,19 +114,26 @@ router.get("/session-scheduled", async (req, res) => {
   console.log("[CALENDLY-CALLBACK] Session scheduled callback received:", { bookingId, sessionId, invitee_uuid });
 
   // Try to get real scheduled time from Calendly API
-  const scheduledAt = (await fetchScheduledTime(invitee_uuid)) || new Date();
-  console.log("[CALENDLY-CALLBACK] Scheduled at:", scheduledAt, invitee_uuid ? "(from Calendly API)" : "(fallback: now)");
+  const details = await fetchInviteeDetails(invitee_uuid);
+  const scheduledAt = details?.startTime || new Date();
+  console.log("[CALENDLY-CALLBACK] Scheduled at:", scheduledAt, details ? "(from Calendly API)" : "(fallback: now)");
 
   // Immediately save to DB — don't rely solely on the app deep link
   if (bookingId) {
     try {
       const booking = await SessionBooking.findById(bookingId);
-      if (booking && booking.status !== "scheduled") {
-        booking.status = "scheduled";
-        booking.scheduledSlot = scheduledAt;
-        if (invitee_uuid) booking.calendlyEventUri = `https://api.calendly.com/event_invitees/${invitee_uuid}`;
-        await booking.save();
-        console.log("[CALENDLY-CALLBACK] ✓ Booking saved to DB:", bookingId, "→", scheduledAt);
+      if (booking && booking.status === "scheduled" && !details) {
+        console.log("[CALENDLY-CALLBACK] Booking already scheduled and Calendly details unavailable — not changed:", bookingId);
+      } else if (booking) {
+        const decision = await scheduleBookingFromCalendly(booking, {
+          startTime: scheduledAt,
+          inviteeUri:
+            details?.inviteeUri ||
+            (invitee_uuid ? `https://api.calendly.com/event_invitees/${invitee_uuid}` : undefined),
+          oldInviteeUri: details?.oldInviteeUri,
+          joinUrl: details?.joinUrl,
+        });
+        console.log("[CALENDLY-CALLBACK] Booking", bookingId, decision.allowed ? "saved" : "not changed", decision.reason, "→", scheduledAt);
       }
     } catch (err) {
       console.error("[CALENDLY-CALLBACK] Failed to save booking:", err.message);
@@ -172,18 +166,24 @@ router.post("/sync-my-bookings", authenticate, async (req, res) => {
 
   try {
     // 1. Find this user's unscheduled confirmed bookings
-    const unscheduled = await SessionBooking.find({
-      userId,
-      status: { $in: ["confirmed", "pending"] },
-      paymentStatus: { $in: ["paid", "free"] },
-      scheduledSlot: { $exists: false },
-    }).lean();
+    const [unscheduled, scheduled] = await Promise.all([
+      SessionBooking.find({
+        userId,
+        status: { $in: ["confirmed", "pending"] },
+        paymentStatus: { $in: ["paid", "free"] },
+        scheduledSlot: { $exists: false },
+      }).lean(),
+      SessionBooking.find({
+        userId,
+        status: "scheduled",
+        paymentStatus: { $in: ["paid", "free"] },
+        scheduledSlot: { $exists: true },
+      }).lean(),
+    ]);
 
-    if (unscheduled.length === 0) {
+    if (unscheduled.length === 0 && scheduled.length === 0) {
       return res.status(200).json({ synced: 0, message: "No unscheduled bookings" });
     }
-
-    const bookingById = new Map(unscheduled.map(b => [b._id.toString(), b]));
 
     // 2. Get user email for fallback matching
     const user = await User.findById(userId, "email").lean();
@@ -208,55 +208,22 @@ router.post("/sync-my-bookings", authenticate, async (req, res) => {
     );
     const events = eventsData.collection || [];
 
-    let synced = 0;
-
-    for (const event of events) {
-      const startTime = new Date(event.start_time);
-      const uuid = event.uri.split("/").pop();
-
-      let invitees;
-      try {
+    const outcomes = await syncBookingsWithCalendlyEvents({
+      unscheduled,
+      scheduled,
+      userIdByEmail: userEmail ? new Map([[userEmail, String(userId)]]) : new Map(),
+      events,
+      fetchInvitees: async (eventUri) => {
+        const uuid = eventUri.split("/").pop();
         const { data: inv } = await axios.get(
           `https://api.calendly.com/scheduled_events/${uuid}/invitees`,
           { headers: apiHeaders, timeout: 8000 }
         );
-        invitees = inv.collection || [];
-      } catch {
-        continue;
-      }
-
-      for (const invitee of invitees) {
-        const utmContent = invitee.tracking?.utm_content;
-        const inviteeEmail = invitee.email?.toLowerCase();
-        const inviteeUri = invitee.uri;
-
-        let bookingId = null;
-
-        // Primary: utm_content = bookingId
-        if (utmContent && bookingById.has(utmContent)) {
-          bookingId = utmContent;
-        }
-        // Fallback: invitee email matches this user
-        else if (userEmail && inviteeEmail === userEmail && bookingById.size > 0) {
-          bookingId = [...bookingById.keys()][0]; // most recent
-        }
-
-        if (!bookingId) continue;
-
-        await SessionBooking.findByIdAndUpdate(bookingId, {
-          status: "scheduled",
-          scheduledSlot: startTime,
-          ...(inviteeUri && { calendlyEventUri: inviteeUri }),
-        });
-
-        bookingById.delete(bookingId);
-        synced++;
-
-        console.log(`[CALENDLY-SYNC-USER] ✓ Booking ${bookingId} scheduled at ${startTime.toISOString()} for user ${userId}`);
-      }
-
-      if (bookingById.size === 0) break; // all matched
-    }
+        return inv.collection || [];
+      },
+      logPrefix: "[CALENDLY-SYNC-USER]",
+    });
+    const synced = outcomes.filter((o) => o.updated).length;
 
     return res.status(200).json({ synced });
   } catch (err) {
@@ -300,6 +267,30 @@ router.post("/webhook", express.json({ type: "*/*" }), async (req, res) => {
 
     console.log("[CALENDLY-WEBHOOK] Received event:", event);
 
+    if (event === "invitee.canceled") {
+      const canceledUri = payload?.uri || payload?.invitee?.uri || "";
+      const canceledUtm = payload?.tracking?.utm_content;
+      const canceledBooking = canceledUtm && mongoose.Types.ObjectId.isValid(canceledUtm)
+        ? await SessionBooking.findById(canceledUtm).catch(() => null)
+        : null;
+      if (
+        canceledBooking &&
+        canceledBooking.status === "scheduled" &&
+        canceledUri &&
+        sameCalendlyInvitee(canceledUri, canceledBooking.calendlyEventUri)
+      ) {
+        canceledBooking.calendlyCanceledAt = new Date();
+        if (!payload?.rescheduled) {
+          canceledBooking.status = "confirmed";
+          canceledBooking.scheduledSlot = undefined;
+          canceledBooking.joinUrl = undefined;
+        }
+        await canceledBooking.save();
+        console.log("[CALENDLY-WEBHOOK] Session booking slot canceled in Calendly:", canceledUtm, payload?.rescheduled ? "(rescheduled)" : "");
+      }
+      return res.status(200).json({ received: true });
+    }
+
     // Only handle invitee.created (new booking)
     if (event !== "invitee.created") {
       return res.status(200).json({ received: true });
@@ -307,7 +298,9 @@ router.post("/webhook", express.json({ type: "*/*" }), async (req, res) => {
 
     const utmContent = payload?.tracking?.utm_content;
     const startTime = payload?.event?.start_time || payload?.scheduled_event?.start_time;
-    const inviteeUri = payload?.invitee?.uri || "";
+    const inviteeUri = payload?.uri || payload?.invitee?.uri || "";
+    const oldInviteeUri = payload?.old_invitee || null;
+    const joinUrl = calendlyJoinUrl(payload?.scheduled_event?.location || payload?.event?.location);
 
     console.log("[CALENDLY-WEBHOOK] utm_content:", utmContent, "| start_time:", startTime);
 
@@ -321,20 +314,24 @@ router.post("/webhook", express.json({ type: "*/*" }), async (req, res) => {
     // Try session booking first
     const sessionBooking = await SessionBooking.findById(utmContent).catch(() => null);
     if (sessionBooking) {
-      if (sessionBooking.status !== "scheduled") {
-        sessionBooking.status = "scheduled";
-        sessionBooking.scheduledSlot = scheduledAt;
-        if (inviteeUri) sessionBooking.calendlyEventUri = inviteeUri;
-        await sessionBooking.save();
-        console.log("[CALENDLY-WEBHOOK] ✓ Session booking updated:", utmContent, "→", scheduledAt);
-      } else {
-        console.log("[CALENDLY-WEBHOOK] Session booking already scheduled:", utmContent);
-      }
+      const decision = await scheduleBookingFromCalendly(sessionBooking, {
+        startTime: scheduledAt,
+        inviteeUri: inviteeUri || undefined,
+        oldInviteeUri,
+        joinUrl,
+      });
+      console.log(
+        "[CALENDLY-WEBHOOK]",
+        decision.allowed ? "✓ Session booking updated:" : "Session booking not changed:",
+        utmContent,
+        decision.reason,
+        "→",
+        scheduledAt
+      );
       return res.status(200).json({ received: true });
     }
 
     // Try SOS progress record
-    const mongoose = (await import("mongoose")).default;
     if (mongoose.Types.ObjectId.isValid(utmContent)) {
       const sosProgress = await UserSOSProgress.findById(utmContent).catch(() => null);
       if (sosProgress) {

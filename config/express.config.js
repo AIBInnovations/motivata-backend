@@ -13,6 +13,8 @@ import { fileURLToPath } from "url";
 import adminRoutes from "../routes/admin.routes.js";
 import appRoutes from "../routes/app.routes.js";
 import { generalLimiter } from "../middleware/rateLimit.middleware.js";
+import { loadChallengeShare } from "../src/Connect/share.controller.js";
+import { escapeHtmlAttr } from "../utils/shareMeta.util.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -203,7 +205,33 @@ app.get("/open/post/:postId", (req, res) => {
 // falls back to Play Store / App Store if the app is not installed.
 // Mounted under /api/ because the reverse proxy at motivata.synquic.com only forwards
 // /api/* to this Node backend; everything else goes to the admin panel.
-const challengeDeepLinkHandler = (req, res) => {
+const challengeShareMetaTags = async (challengeId, ref) => {
+  try {
+    const share = await loadChallengeShare(challengeId, ref);
+    if (!share) return "";
+    const tags = [
+      `<meta property="og:type" content="website">`,
+      `<meta property="og:site_name" content="Motivata">`,
+      `<meta property="og:title" content="${escapeHtmlAttr(share.title)}">`,
+      `<meta property="og:description" content="${escapeHtmlAttr(share.description)}">`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(share.title)}">`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(share.description)}">`,
+    ];
+    if (share.imageUrl) {
+      tags.push(
+        `<meta property="og:image" content="${escapeHtmlAttr(share.imageUrl)}">`,
+        `<meta name="twitter:card" content="summary_large_image">`,
+        `<meta name="twitter:image" content="${escapeHtmlAttr(share.imageUrl)}">`
+      );
+    }
+    return tags.join("\n");
+  } catch (error) {
+    console.error("[SHARE] Challenge deep link meta error:", error.message);
+    return "";
+  }
+};
+
+const challengeDeepLinkHandler = async (req, res) => {
   const playStoreLink = "https://play.google.com/store/apps/details?id=com.synquic.motivata";
   const appStoreLink = process.env.APP_STORE_URL || playStoreLink;
   const challengeId = String(req.params.challengeId || "").replace(/[^a-fA-F0-9]/g, "");
@@ -215,11 +243,13 @@ const challengeDeepLinkHandler = (req, res) => {
   // JSON-encoded so the value is safe to drop into inline JS regardless of contents.
   const safePlayStore = JSON.stringify(playStoreLink);
   const safeAppStore = JSON.stringify(appStoreLink);
+  const metaTags = await challengeShareMetaTags(challengeId, ref);
   res.send(`<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
 <title>Opening Motivata...</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+${metaTags}
 <script>
 (function () {
   var ua = navigator.userAgent || "";

@@ -351,7 +351,7 @@ export const getFollowers = async (req, res) => {
       Connect.find({ following: userId })
         .populate({
           path: "follower",
-          select: "name photoUrl email followerCount followingCount postCount",
+          select: "name photoUrl followerCount followingCount postCount",
           match: { isDeleted: false },
         })
         .sort({ createdAt: -1 })
@@ -429,7 +429,7 @@ export const getFollowing = async (req, res) => {
       Connect.find({ follower: userId })
         .populate({
           path: "following",
-          select: "name photoUrl email followerCount followingCount postCount",
+          select: "name photoUrl followerCount followingCount postCount",
           match: { isDeleted: false },
         })
         .sort({ createdAt: -1 })
@@ -618,7 +618,7 @@ export const getUserProfile = async (req, res) => {
     let formattedPosts = [];
     if (isOwnProfile || privacy.showPosts) {
       const posts = await Post.find({ author: userId })
-        .populate("author", "name email")
+        .populate("author", "name")
         .sort({ createdAt: -1 })
         .limit(Number(postsLimit));
 

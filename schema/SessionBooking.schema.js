@@ -107,6 +107,16 @@ const sessionBookingSchema = new mongoose.Schema(
       type: Date,
     },
 
+    joinUrl: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+
+    calendlyCanceledAt: {
+      type: Date,
+    },
+
     /**
      * Payment status
      */

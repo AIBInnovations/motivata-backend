@@ -14,6 +14,9 @@ import cron from "node-cron";
 import axios from "axios";
 import SessionBooking from "../schema/SessionBooking.schema.js";
 import User from "../schema/User.schema.js";
+import { syncBookingsWithCalendlyEvents } from "../utils/calendlyBooking.util.js";
+
+const MISSED_LOOKBACK_DAYS = 7;
 
 const PAT = process.env.CALENDLY_PAT;
 const CALENDLY_API = "https://api.calendly.com";
@@ -70,117 +73,64 @@ const fetchInvitees = async (eventUri) => {
 /**
  * Main sync — find unscheduled bookings and match against Calendly events
  */
-const syncCalendlyBookings = async () => {
+export const syncCalendlyBookings = async () => {
   if (!PAT) return;
 
   try {
     console.log("[CALENDLY-SYNC] Starting sync cycle");
 
-    // 1. Get all unscheduled confirmed+paid bookings
-    const unscheduledBookings = await SessionBooking.find({
-      status: { $in: ["confirmed", "pending"] },
-      paymentStatus: { $in: ["paid", "free"] },
-      scheduledSlot: { $exists: false },
-    }).lean();
+    const now = new Date();
+    const [unscheduledBookings, missedBookings] = await Promise.all([
+      SessionBooking.find({
+        status: { $in: ["confirmed", "pending"] },
+        paymentStatus: { $in: ["paid", "free"] },
+        scheduledSlot: { $exists: false },
+      }).lean(),
+      SessionBooking.find({
+        status: "scheduled",
+        paymentStatus: { $in: ["paid", "free"] },
+        scheduledSlot: {
+          $lt: now,
+          $gte: new Date(now.getTime() - MISSED_LOOKBACK_DAYS * 24 * 60 * 60 * 1000),
+        },
+      }).lean(),
+    ]);
 
-    if (unscheduledBookings.length === 0) {
+    if (unscheduledBookings.length === 0 && missedBookings.length === 0) {
       console.log("[CALENDLY-SYNC] No unscheduled bookings — nothing to do");
       return;
     }
 
-    console.log(`[CALENDLY-SYNC] ${unscheduledBookings.length} unscheduled booking(s) to check`);
-
-    // Build lookup maps for fast matching
-    // Map: bookingId (string) → booking
-    const bookingById = new Map(unscheduledBookings.map(b => [b._id.toString(), b]));
-
-    // Map: userId (string) → booking (for email fallback)
-    const bookingByUserId = new Map(unscheduledBookings.map(b => [b.userId.toString(), b]));
-
-    // Get user emails for email-based matching
-    const userIds = unscheduledBookings.map(b => b.userId);
-    const users = await User.find({ _id: { $in: userIds } }, "email phone").lean();
-    // Map: email (lowercase) → userId
-    const userIdByEmail = new Map(
-      users.flatMap(u => [
-        u.email ? [u.email.toLowerCase(), u._id.toString()] : [],
-      ])
+    console.log(
+      `[CALENDLY-SYNC] ${unscheduledBookings.length} unscheduled and ${missedBookings.length} past scheduled booking(s) to check`
     );
 
-    // 2. Fetch all active Calendly events
+    const userIds = unscheduledBookings.map(b => b.userId);
+    const users = await User.find({ _id: { $in: userIds } }, "email phone").lean();
+    const userIdByEmail = new Map(
+      users.flatMap(u => (u.email ? [[u.email.toLowerCase(), u._id.toString()]] : []))
+    );
+
     const orgUri = await getOrgUri();
     const events = await fetchActiveEvents(orgUri);
     console.log(`[CALENDLY-SYNC] ${events.length} active Calendly event(s) fetched`);
 
-    let updatedCount = 0;
-
-    // 3. For each event, check invitees for matches
-    for (const event of events) {
-      const startTime = new Date(event.start_time);
-
-      let invitees;
-      try {
-        invitees = await fetchInvitees(event.uri);
-      } catch (err) {
-        console.warn(`[CALENDLY-SYNC] Could not fetch invitees for ${event.uri}:`, err.message);
-        continue;
-      }
-
-      for (const invitee of invitees) {
-        const utmContent = invitee.tracking?.utm_content;
-        const inviteeEmail = invitee.email?.toLowerCase();
-        const inviteeUri = invitee.uri;
-
-        let matchedBookingId = null;
-
-        // PRIMARY: utm_content = bookingId
-        if (utmContent && bookingById.has(utmContent)) {
-          matchedBookingId = utmContent;
-        }
-        // FALLBACK: match by email → userId → booking
-        else if (inviteeEmail && userIdByEmail.has(inviteeEmail)) {
-          const uid = userIdByEmail.get(inviteeEmail);
-          if (bookingByUserId.has(uid)) {
-            matchedBookingId = bookingByUserId.get(uid)._id.toString();
-          }
-        }
-
-        if (!matchedBookingId) continue;
-
-        // Update the booking
-        try {
-          const updated = await SessionBooking.findByIdAndUpdate(
-            matchedBookingId,
-            {
-              status: "scheduled",
-              scheduledSlot: startTime,
-              ...(inviteeUri && { calendlyEventUri: inviteeUri }),
-            },
-            { new: true }
-          );
-          if (updated) {
-            console.log(
-              `[CALENDLY-SYNC] ✓ Booking ${matchedBookingId} → scheduled at ${startTime.toISOString()}` +
-              ` (match: ${utmContent ? "utm_content" : "email"})`
-            );
-            // Remove from maps so we don't double-update
-            bookingById.delete(matchedBookingId);
-            bookingByUserId.forEach((b, uid) => {
-              if (b._id.toString() === matchedBookingId) bookingByUserId.delete(uid);
-            });
-            updatedCount++;
-          }
-        } catch (err) {
-          console.error(`[CALENDLY-SYNC] Failed to update booking ${matchedBookingId}:`, err.message);
-        }
-      }
-    }
+    const outcomes = await syncBookingsWithCalendlyEvents({
+      unscheduled: unscheduledBookings,
+      scheduled: missedBookings,
+      userIdByEmail,
+      events,
+      fetchInvitees,
+      logPrefix: "[CALENDLY-SYNC]",
+    });
+    const updatedCount = outcomes.filter((o) => o.updated).length;
 
     if (updatedCount > 0) {
       console.log(`[CALENDLY-SYNC] ✅ Sync complete — ${updatedCount} booking(s) updated`);
     } else {
       console.log("[CALENDLY-SYNC] Sync complete — no matches found");
     }
+    return outcomes;
   } catch (err) {
     console.error("[CALENDLY-SYNC] Sync failed:", err.message);
   }

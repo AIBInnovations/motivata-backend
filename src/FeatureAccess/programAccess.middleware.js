@@ -3,14 +3,19 @@ import SOSProgram from '../Quiz/schemas/sosProgram.schema.js';
 import User from '../../schema/User.schema.js';
 import responseUtil from '../../utils/response.util.js';
 import { resolveFeatureAccess } from './featureAccess.service.js';
+import { membershipRequired } from '../../middleware/membership.middleware.js';
 
 const GATED_PROGRAM_TYPES = {
   ISOS: 'SOS_INTENSIVE',
 };
 
 const GATE_MESSAGE = {
-  SOS_INTENSIVE: 'Intensive SOS is for Members and Doers only',
+  SOS_INTENSIVE: 'Become a Doer to open Intensive SOS. It is for Members and Doers only.',
 };
+
+export const gatedFeatureKeyFor = (programType) => GATED_PROGRAM_TYPES[programType] || null;
+
+export const programUserPhone = (req) => userPhone(req);
 
 const userPhone = async (req) => {
   if (req.user?.phone) return req.user.phone;
@@ -25,18 +30,22 @@ export const requireProgramAccess = async (req, res, next) => {
     if (!programId || !mongoose.Types.ObjectId.isValid(programId)) return next();
 
     const program = await SOSProgram.findById(programId).select('type').lean();
-    const featureKey = program ? GATED_PROGRAM_TYPES[program.type] : null;
+    const featureKey = program ? gatedFeatureKeyFor(program.type) : null;
     if (!featureKey) return next();
+    if (req.user?.userType === 'admin') return next();
 
     const phone = await userPhone(req);
     if (!phone) {
-      return responseUtil.forbidden(res, GATE_MESSAGE[featureKey], featureKey);
+      return membershipRequired(res, GATE_MESSAGE[featureKey]);
     }
 
     const access = await resolveFeatureAccess(featureKey, phone);
     if (!access.hasAccess) {
       console.log('[PROGRAM-ACCESS] Denied', { featureKey, programId, reason: access.reason });
-      return responseUtil.forbidden(res, GATE_MESSAGE[featureKey], featureKey);
+      if (access.reason === 'FEATURE_INACTIVE') {
+        return responseUtil.forbidden(res, access.message, 'FEATURE_INACTIVE');
+      }
+      return membershipRequired(res, GATE_MESSAGE[featureKey]);
     }
 
     return next();

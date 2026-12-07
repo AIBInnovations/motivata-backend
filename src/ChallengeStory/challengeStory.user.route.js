@@ -30,9 +30,12 @@ import {
   validateParams,
 } from "../../middleware/validation.middleware.js";
 import { challengeStorySchemas } from "./challengeStory.validation.js";
+import { requirePaidMember } from "../../middleware/membership.middleware.js";
 
 /** @type {express.Router} */
 const router = express.Router();
+
+const requireStoryAccess = requirePaidMember("Become a Doer to add a story to your challenge.");
 
 // ============================================
 // MEDIA UPLOAD SETUP
@@ -83,7 +86,7 @@ router.use(authenticate);
  * @desc    Upload image or video for a challenge story
  * @access  User (authenticated)
  */
-router.post("/media/upload", upload.single("file"), uploadStoryMedia);
+router.post("/media/upload", requireStoryAccess, upload.single("file"), uploadStoryMedia);
 
 /**
  * @route   POST /api/app/challenge-stories/view/:storyId
@@ -114,6 +117,7 @@ router.delete(
  */
 router.post(
   "/:challengeId",
+  requireStoryAccess,
   validateParams(challengeStorySchemas.challengeIdParam),
   validateBody(challengeStorySchemas.create),
   createStory

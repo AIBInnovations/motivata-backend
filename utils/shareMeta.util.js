@@ -129,3 +129,29 @@ export const buildUserShare = (user) => {
     deepLink,
   };
 };
+
+export const escapeHtmlAttr = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+export const buildChallengeShare = (challenge, sharer) => {
+  const challengeTitle = truncateText(challenge.title, TITLE_MAX) || "Motivata challenge";
+  const sharerVisible = !!sharer && isPublicProfile(sharer.privacySettings);
+  const first = sharerVisible ? firstNameOf(sharer.name) : "";
+  const sharerPhoto = sharerVisible && sharer.photoUrl ? sharer.photoUrl : null;
+  return {
+    type: "challenge",
+    id: String(challenge._id),
+    title: first
+      ? truncateText(`${first} invited you to ${challenge.title}`, TITLE_MAX)
+      : challengeTitle,
+    description:
+      truncateText(challenge.description, DESCRIPTION_MAX) || "Take this challenge on Motivata.",
+    imageUrl: previewImageUrl(sharerPhoto || challenge.imageUrl || null),
+    deepLink: `motivata://challenge/${challenge._id}`,
+  };
+};

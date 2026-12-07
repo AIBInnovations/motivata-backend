@@ -15,6 +15,10 @@ import {
   normalizeFocusArea,
   stripMeetingLink,
 } from "../../utils/sessionAccess.util.js";
+import {
+  fetchCalendlyInviteeDetails,
+  scheduleBookingFromCalendly,
+} from "../../utils/calendlyBooking.util.js";
 import { maskCreators } from "../shared/creatorMask.util.js";
 
 const isAdminRequest = (req) => req.user?.userType === "admin";
@@ -1041,9 +1045,11 @@ export const getUserBookings = async (req, res) => {
     const transformedBookings = bookings.map((booking) => {
       const bookingObj = booking.toObject();
 
+      const grantsLink = bookingGrantsMeetingLink(bookingObj);
       if (bookingObj.sessionId) {
-        stripMeetingLink(bookingObj.sessionId, bookingGrantsMeetingLink(bookingObj));
+        stripMeetingLink(bookingObj.sessionId, grantsLink);
       }
+      if (!grantsLink) delete bookingObj.joinUrl;
 
       // Only include calendlyLink if booking is confirmed and paid
       if (bookingObj.sessionId && bookingObj.status === "confirmed") {
@@ -1092,9 +1098,11 @@ export const getBookingById = async (req, res) => {
     // Transform booking to control calendlyLink visibility
     const bookingObj = booking.toObject();
 
+    const grantsLink = bookingGrantsMeetingLink(bookingObj);
     if (bookingObj.sessionId) {
-      stripMeetingLink(bookingObj.sessionId, bookingGrantsMeetingLink(bookingObj));
+      stripMeetingLink(bookingObj.sessionId, grantsLink);
     }
+    if (!grantsLink) delete bookingObj.joinUrl;
 
     // Only include calendlyLink if booking is confirmed
     if (bookingObj.sessionId && bookingObj.status !== "confirmed") {
@@ -1276,14 +1284,34 @@ export const confirmSessionSchedule = async (req, res) => {
       return responseUtil.forbidden(res, "You can only update your own bookings");
     }
 
-    // Verify booking is in a valid state for scheduling
-    if (!["confirmed", "pending"].includes(booking.status)) {
+    if (!["confirmed", "pending", "scheduled"].includes(booking.status)) {
       return responseUtil.badRequest(res, "Booking is not in a schedulable state");
     }
 
-    // Use the model's schedule method
     const scheduled = scheduledAt ? new Date(scheduledAt) : new Date();
-    await booking.schedule(scheduled, calendlyEventUri || undefined);
+    if (Number.isNaN(scheduled.getTime())) {
+      return responseUtil.badRequest(res, "Invalid scheduled time");
+    }
+
+    if (booking.status === "scheduled") {
+      const details = calendlyEventUri ? await fetchCalendlyInviteeDetails(calendlyEventUri) : null;
+      if (!details) {
+        return responseUtil.success(res, "Schedule will sync from Calendly shortly", {
+          booking: {
+            _id: booking._id,
+            status: booking.status,
+            scheduledSlot: booking.scheduledSlot,
+            joinUrl: booking.joinUrl || null,
+          },
+        });
+      }
+      const decision = await scheduleBookingFromCalendly(booking, details);
+      if (!decision.allowed) {
+        return responseUtil.badRequest(res, "This session is already scheduled for an upcoming time");
+      }
+    } else {
+      await booking.schedule(scheduled, calendlyEventUri || undefined);
+    }
 
     console.log("[Session] Booking scheduled by user:", bookingId, "at:", scheduled);
 
@@ -1292,6 +1320,7 @@ export const confirmSessionSchedule = async (req, res) => {
         _id: booking._id,
         status: booking.status,
         scheduledSlot: booking.scheduledSlot,
+        joinUrl: booking.joinUrl || null,
       },
     });
   } catch (error) {

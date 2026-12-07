@@ -48,6 +48,34 @@ export const getAccessTier = async (reqUser) => {
   return UserMembership.getAccessTier(phone);
 };
 
+export const MEMBERSHIP_REQUIRED = "MEMBERSHIP_REQUIRED";
+
+export const DEFAULT_MEMBERSHIP_MESSAGE = "Become a Doer to use this feature.";
+
+export const membershipRequired = (res, message = DEFAULT_MEMBERSHIP_MESSAGE) =>
+  responseUtil.forbidden(res, message, MEMBERSHIP_REQUIRED);
+
+export const requirePaidMember = (message = DEFAULT_MEMBERSHIP_MESSAGE, { skipWhen } = {}) =>
+  async (req, res, next) => {
+    try {
+      if (!req.user?.id) {
+        return responseUtil.unauthorized(res, "Authentication required");
+      }
+      if (skipWhen && skipWhen(req)) {
+        return next();
+      }
+      const tier = await getAccessTier(req.user);
+      if (tier === "NONE") {
+        return membershipRequired(res, message);
+      }
+      req.accessTier = tier;
+      return next();
+    } catch (error) {
+      console.error("requirePaidMember error:", error);
+      return responseUtil.internalError(res, "Membership check failed", error.message);
+    }
+  };
+
 export const tierMeetsAudience = (tier, audience) => {
   if (!audience || audience === "ALL") return true;
   if (tier === "ADMIN") return true;
@@ -129,4 +157,13 @@ export const requireDoer = async (req, res, next) => {
   }
 };
 
-export default { requireMemberOrAdmin, requireDoer, getIsDoer, getIsMember, getAccessTier, tierMeetsAudience };
+export default {
+  requireMemberOrAdmin,
+  requireDoer,
+  requirePaidMember,
+  membershipRequired,
+  getIsDoer,
+  getIsMember,
+  getAccessTier,
+  tierMeetsAudience,
+};

@@ -42,6 +42,7 @@ import {
 import { uploadConnectMedia } from "./media.controller.js";
 import { authenticate, optionalAuth } from "../../middleware/auth.middleware.js";
 import { requirePageForAdminToken } from "../../middleware/adminPage.middleware.js";
+import { requirePaidMember } from "../../middleware/membership.middleware.js";
 import {
   validateBody,
   validateParams,
@@ -52,6 +53,11 @@ import clubUserRoutes from "../Club/club.user.route.js";
 import { exploreCategoryQuery } from "../shared/exploreCategory.util.js";
 
 const router = express.Router();
+
+const requireMembersAccess = requirePaidMember("Become a Doer to connect with members.");
+const requirePostAccess = requirePaidMember("Become a Doer to post here.", {
+  skipWhen: (req) => !!req.body?.clubId,
+});
 
 // ============================================
 // MEDIA UPLOAD ROUTES
@@ -124,6 +130,7 @@ router.post(
   "/posts",
   authenticate,
   validateBody(connectSchemas.createPost),
+  requirePostAccess,
   requirePageForAdminToken((req) => (req.body.clubId ? ["admin-club-posts"] : ["explore-posts"])),
   createPost
 );
@@ -138,6 +145,7 @@ router.post(
 router.get(
   "/posts/feed",
   authenticate,
+  requireMembersAccess,
   validateQuery(connectSchemas.feedQuery),
   getFeed
 );
@@ -329,7 +337,8 @@ router.delete(
  */
 router.get(
   "/users/search",
-  optionalAuth,
+  authenticate,
+  requireMembersAccess,
   validateQuery(connectSchemas.searchQuery),
   searchUsers
 );
@@ -355,11 +364,12 @@ router.get("/cities", authenticate, getCities);
 
 router.get("/users/:userId/open", openUserDeepLink);
 
-router.get("/requests", authenticate, getConnectionRequests);
+router.get("/requests", authenticate, requireMembersAccess, getConnectionRequests);
 
 router.post(
   "/requests/:userId/respond",
   authenticate,
+  requireMembersAccess,
   validateParams(connectSchemas.userId),
   respondToConnectionRequest
 );
@@ -433,6 +443,7 @@ router.get(
 router.post(
   "/follow/:userId",
   authenticate,
+  requireMembersAccess,
   validateParams(connectSchemas.userId),
   followUser
 );

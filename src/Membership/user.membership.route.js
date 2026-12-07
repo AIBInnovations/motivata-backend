@@ -20,8 +20,10 @@ import {
   getMyMemberships,
   checkMembershipStatus,
   checkActiveMembership,
-  validateMembershipCoupon
+  validateMembershipCoupon,
+  getMyAccess
 } from './membership.controller.js';
+import { authenticate } from '../../middleware/auth.middleware.js';
 
 const router = express.Router();
 
@@ -84,6 +86,8 @@ router.post(
  * @access  User (authenticated)
  */
 router.get('/memberships/my-memberships', getMyMemberships);
+
+router.get('/memberships/my-access', authenticate, getMyAccess);
 
 /**
  * @route   POST /api/app/memberships/check-status

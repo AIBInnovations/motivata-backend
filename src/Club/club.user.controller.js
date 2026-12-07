@@ -15,7 +15,7 @@ import Like from "../../schema/Like.schema.js";
 import Connect from "../../schema/Connect.schema.js";
 import User from "../../schema/User.schema.js";
 import responseUtil from "../../utils/response.util.js";
-import { getAccessTier } from "../../middleware/membership.middleware.js";
+import { getAccessTier, membershipRequired } from "../../middleware/membership.middleware.js";
 import { BRAND_AUTHOR_NAME } from "../Connect/content.constants.js";
 
 const ACCESS_TIER_RANK = { NONE: 0, DOER: 1, MEMBER: 2, ADMIN: 3 };
@@ -240,7 +240,7 @@ export const joinClub = async (req, res) => {
 
     const tier = await getAccessTier(req.user);
     if (!canAccessClub(tier, club.accessLevel)) {
-      return responseUtil.forbidden(res, accessDeniedMessage(club.accessLevel));
+      return membershipRequired(res, accessDeniedMessage(club.accessLevel));
     }
 
     // Check if already a member
