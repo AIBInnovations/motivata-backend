@@ -10,6 +10,7 @@ import SessionBooking from "../../schema/SessionBooking.schema.js";
 import User from "../../schema/User.schema.js";
 import UserMembership from "../../schema/UserMembership.schema.js";
 import responseUtil from "../../utils/response.util.js";
+import { isGateLocked } from "../FeatureAccess/paywallGates.js";
 import { resolveBookingExtras } from "./session.controller.js";
 
 /**
@@ -55,7 +56,7 @@ export const createSessionOrder = async (req, res) => {
       return responseUtil.notFound(res, "User not found");
     }
 
-    if (session.membersOnly || session.sessionType === "OTM") {
+    if (session.membersOnly || (session.sessionType === "OTM" && (await isGateLocked("GATE_GROUP_SESSIONS")))) {
       const isMember = user.phone ? await UserMembership.hasActiveMembership(user.phone) : false;
       if (!isMember) {
         return responseUtil.forbidden(res, "This session is available to Motivata members only");

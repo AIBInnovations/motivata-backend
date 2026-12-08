@@ -54,9 +54,10 @@ import { exploreCategoryQuery } from "../shared/exploreCategory.util.js";
 
 const router = express.Router();
 
-const requireMembersAccess = requirePaidMember("Become a Doer to connect with members.");
+const requireMembersAccess = requirePaidMember("Become a Doer to connect with members.", { gate: "GATE_MEMBERS" });
 const requirePostAccess = requirePaidMember("Become a Doer to post here.", {
   skipWhen: (req) => !!req.body?.clubId,
+  gate: "GATE_MEMBERS",
 });
 
 // ============================================

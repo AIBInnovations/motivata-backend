@@ -15,7 +15,7 @@ import { requirePaidMember } from "../../middleware/membership.middleware.js";
 
 const router = express.Router();
 
-const requireCommunityAccess = requirePaidMember("Become a Doer to join the community.");
+const requireCommunityAccess = requirePaidMember("Become a Doer to join the community.", { gate: "GATE_COMMUNITY" });
 
 router.use(authenticate);
 

@@ -7,6 +7,7 @@ import Session from "../../schema/Session.schema.js";
 import SessionBooking from "../../schema/SessionBooking.schema.js";
 import UserMembership from "../../schema/UserMembership.schema.js";
 import responseUtil from "../../utils/response.util.js";
+import { isGateLocked } from "../FeatureAccess/paywallGates.js";
 import { buildPaginationOptions, buildPaginationMeta } from "../shared/pagination.util.js";
 import { sendNewSessionNotification } from "../../utils/fcm.util.js";
 import UserSOSProgress from "../Quiz/schemas/userSOSProgress.schema.js";
@@ -959,7 +960,7 @@ export const bookSession = async (req, res) => {
       return responseUtil.notFound(res, "User not found");
     }
 
-    if (session.membersOnly || session.sessionType === "OTM") {
+    if (session.membersOnly || (session.sessionType === "OTM" && (await isGateLocked("GATE_GROUP_SESSIONS")))) {
       const isMember = user.phone
         ? await UserMembership.hasActiveMembership(user.phone)
         : false;
