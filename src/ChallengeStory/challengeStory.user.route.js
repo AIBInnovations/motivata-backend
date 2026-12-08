@@ -35,7 +35,7 @@ import { requirePaidMember } from "../../middleware/membership.middleware.js";
 /** @type {express.Router} */
 const router = express.Router();
 
-const requireStoryAccess = requirePaidMember("Become a Doer to add a story to your challenge.");
+const requireStoryAccess = requirePaidMember("Become a Doer to add a story to your challenge.", { gate: "GATE_CHALLENGE_STORY" });
 
 // ============================================
 // MEDIA UPLOAD SETUP

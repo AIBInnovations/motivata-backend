@@ -7,6 +7,7 @@
 import FeatureAccess from '../../schema/FeatureAccess.schema.js';
 import responseUtil from '../../utils/response.util.js';
 import { resolveFeatureAccess } from './featureAccess.service.js';
+import { PAYWALL_GATES, PAYWALL_GATE_KEYS, clearPaywallGateCache } from './paywallGates.js';
 
 /**
  * Get all feature access settings
@@ -17,12 +18,23 @@ export const getAllFeatureAccess = async (req, res) => {
   try {
     console.log('[FEATURE-ACCESS] Fetching all feature access settings');
 
-    const features = await FeatureAccess.find({}).sort({ featureKey: 1 });
+    const docs = await FeatureAccess.find({}).sort({ featureKey: 1 });
+    const features = docs.filter((f) => !PAYWALL_GATE_KEYS.includes(f.featureKey));
+    const byKey = new Map(docs.map((f) => [f.featureKey, f]));
+    const gates = PAYWALL_GATES.map((gate) => {
+      const doc = byKey.get(gate.featureKey);
+      return {
+        ...gate,
+        requiresMembership: doc ? doc.requiresMembership !== false : true,
+        updatedAt: doc?.updatedAt || null,
+      };
+    });
 
     console.log('[FEATURE-ACCESS] Found', features.length, 'features');
 
     return responseUtil.success(res, 'Feature access settings fetched successfully', {
       features,
+      gates,
     });
   } catch (error) {
     console.error('[FEATURE-ACCESS] Error fetching features:', error.message);
@@ -60,12 +72,21 @@ export const updateFeatureAccess = async (req, res) => {
       updateData.isActive = isActive;
     }
 
+    const key = featureKey.toUpperCase();
+    const gate = PAYWALL_GATES.find((g) => g.featureKey === key);
+    const update = { $set: updateData };
+    if (gate) {
+      update.$setOnInsert = { featureName: gate.featureName, description: gate.description, isActive: true };
+      delete updateData.isActive;
+    }
+
     // Update or create feature
     const feature = await FeatureAccess.findOneAndUpdate(
-      { featureKey: featureKey.toUpperCase() },
-      { $set: updateData },
+      { featureKey: key },
+      update,
       { new: true, upsert: true, runValidators: true }
     );
+    clearPaywallGateCache();
 
     console.log('[FEATURE-ACCESS] Feature updated:', feature._id);
 

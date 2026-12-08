@@ -5,6 +5,7 @@
  */
 
 import FeatureAccess from '../schema/FeatureAccess.schema.js';
+import { PAYWALL_GATES } from '../src/FeatureAccess/paywallGates.js';
 
 const initialFeatures = [
   {
@@ -35,6 +36,7 @@ const initialFeatures = [
     requiresMembership: true,
     isActive: true,
   },
+  ...PAYWALL_GATES.map((gate) => ({ ...gate, requiresMembership: true, isActive: true })),
 ];
 
 /**
