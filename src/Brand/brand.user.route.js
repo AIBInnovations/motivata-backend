@@ -10,7 +10,7 @@ import {
 
 const router = express.Router();
 
-router.use(authenticate, requirePaidMember("Become a Doer to see the Members directory."));
+router.use(authenticate, requirePaidMember("Become a Doer to see the Members directory.", { gate: "GATE_MEMBERS" }));
 
 router.get("/", validateQuery(brandSchemas.listUser), listBrandsUser);
 

@@ -113,7 +113,7 @@ router.get("/rewards/mine", getMyRewards);
  */
 router.post(
   "/rewards/:rewardId/claim",
-  requirePaidMember("Become a Doer to claim challenge rewards."),
+  requirePaidMember("Become a Doer to claim challenge rewards.", { gate: "GATE_CHALLENGE_REWARD" }),
   validateParams(challengeRewardSchemas.rewardId),
   claimReward
 );
@@ -139,7 +139,7 @@ router.get("/:challengeId/progress", validateParams(challengeSchemas.challengeId
  */
 router.post(
   "/:challengeId/nudge",
-  requirePaidMember("Become a Doer to nudge your friends."),
+  requirePaidMember("Become a Doer to nudge your friends.", { gate: "GATE_CHALLENGE_NUDGE" }),
   validateParams(challengeSchemas.challengeId),
   nudgeConnections
 );
