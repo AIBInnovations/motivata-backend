@@ -3,6 +3,7 @@ import JobApplication from "../../schema/JobApplication.schema.js";
 import User from "../../schema/User.schema.js";
 import responseUtil from "../../utils/response.util.js";
 import { getAccessTier, membershipRequired } from "../../middleware/membership.middleware.js";
+import { isGateLocked } from "../FeatureAccess/paywallGates.js";
 
 const JOB_TYPES = ["FULL_TIME", "PART_TIME", "INTERNSHIP", "CONTRACT", "FREELANCE"];
 
@@ -95,7 +96,7 @@ export const applyToJob = async (req, res) => {
     const userId = req.user.id;
 
     const tier = await getAccessTier(req.user);
-    if (tier === "NONE") {
+    if (tier === "NONE" && (await isGateLocked("GATE_DOERS_APPLY"))) {
       return membershipRequired(res, "Only Doers and Members can apply to opportunities. Become a Doer to apply.");
     }
 

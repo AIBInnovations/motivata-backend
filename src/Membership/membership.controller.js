@@ -12,6 +12,7 @@ import responseUtil from "../../utils/response.util.js";
 import { razorpayInstance } from "../../utils/razorpay.util.js";
 import { validateCouponForType } from "../Enrollment/coupon.controller.js";
 import { getAccessTier } from "../../middleware/membership.middleware.js";
+import { getPaywallLocks } from "../FeatureAccess/paywallGates.js";
 
 // Helper function to normalize phone number
 const normalizePhone = (phone) => {
@@ -1576,10 +1577,11 @@ export const getMembershipStats = async (req, res) => {
 
 export const getMyAccess = async (req, res) => {
   try {
-    const accessTier = await getAccessTier(req.user);
+    const [accessTier, locks] = await Promise.all([getAccessTier(req.user), getPaywallLocks()]);
     return responseUtil.success(res, "Access tier fetched", {
       accessTier,
       isPaid: accessTier !== "NONE",
+      locks,
     });
   } catch (error) {
     console.error("[MY-ACCESS] Error:", error);

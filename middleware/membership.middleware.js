@@ -7,6 +7,7 @@ import User from "../schema/User.schema.js";
 import UserMembership from "../schema/UserMembership.schema.js";
 import responseUtil from "../utils/response.util.js";
 import { DOER_PLAN_NAMES } from "../src/Recommendation/recommendation.constants.js";
+import { isGateLocked } from "../src/FeatureAccess/paywallGates.js";
 
 /**
  * Resolve the user's phone from the token, falling back to a DB lookup.
@@ -55,13 +56,16 @@ export const DEFAULT_MEMBERSHIP_MESSAGE = "Become a Doer to use this feature.";
 export const membershipRequired = (res, message = DEFAULT_MEMBERSHIP_MESSAGE) =>
   responseUtil.forbidden(res, message, MEMBERSHIP_REQUIRED);
 
-export const requirePaidMember = (message = DEFAULT_MEMBERSHIP_MESSAGE, { skipWhen } = {}) =>
+export const requirePaidMember = (message = DEFAULT_MEMBERSHIP_MESSAGE, { skipWhen, gate } = {}) =>
   async (req, res, next) => {
     try {
       if (!req.user?.id) {
         return responseUtil.unauthorized(res, "Authentication required");
       }
       if (skipWhen && skipWhen(req)) {
+        return next();
+      }
+      if (gate && !(await isGateLocked(gate))) {
         return next();
       }
       const tier = await getAccessTier(req.user);
