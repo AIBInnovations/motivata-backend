@@ -4,6 +4,7 @@
  * @module webhooks/razorpay
  */
 
+import { ticketLinkHost } from '../../utils/ticketLink.util.js';
 import { verifyWebhookSignature } from '../../utils/razorpay.util.js';
 import Payment from '../../schema/Payment.schema.js';
 import Coupon from '../../schema/Coupon.schema.js';
@@ -257,6 +258,89 @@ export const handleWebhook = async (req, res) => {
   }
 };
 
+export const MAX_FULFILMENT_ATTEMPTS = 5;
+export const FULFILMENT_LOCK_MS = 10 * 60 * 1000;
+const RETRY_DELAYS_MINUTES = [5, 15, 60, 240];
+
+const isSettledPayment = (payment) => ['SUCCESS', 'REFUNDED'].includes(payment.status);
+
+export const markPaymentSuccessful = async (payment, { paymentId, metadata = {}, purchaseDateTime = new Date() } = {}) => {
+  const updated = await Payment.findOneAndUpdate(
+    { _id: payment._id, status: { $in: ['PENDING', 'FAILED'] } },
+    {
+      $set: {
+        status: 'SUCCESS',
+        purchaseDateTime,
+        failureReason: null,
+        metadata: { ...payment.metadata, ...metadata },
+        fulfilment: { status: 'PENDING', attempts: 0 },
+        ...(paymentId && { paymentId })
+      }
+    },
+    { new: true }
+  );
+
+  if (!updated && paymentId) {
+    await Payment.updateOne({ _id: payment._id, paymentId: null }, { $set: { paymentId } });
+  }
+
+  return Boolean(updated);
+};
+
+export const fulfilPayment = async (paymentDbId, { retryFailed = false } = {}) => {
+  const lockedAt = new Date();
+  const payment = await Payment.findOneAndUpdate(
+    {
+      _id: paymentDbId,
+      status: 'SUCCESS',
+      $or: [
+        { 'fulfilment.status': { $in: retryFailed ? ['PENDING', 'FAILED'] : ['PENDING'] } },
+        {
+          'fulfilment.status': 'PROCESSING',
+          'fulfilment.lockedAt': { $lt: new Date(lockedAt.getTime() - FULFILMENT_LOCK_MS) }
+        }
+      ]
+    },
+    {
+      $set: { 'fulfilment.status': 'PROCESSING', 'fulfilment.lockedAt': lockedAt },
+      $inc: { 'fulfilment.attempts': 1 }
+    },
+    { new: true }
+  );
+
+  if (!payment) {
+    return null;
+  }
+
+  const ownLock = { _id: payment._id, 'fulfilment.lockedAt': lockedAt };
+
+  try {
+    await updateRelatedEntities(payment);
+    await Payment.updateOne(ownLock, {
+      $set: {
+        'fulfilment.status': 'DONE',
+        'fulfilment.completedAt': new Date(),
+        'fulfilment.nextAttemptAt': null,
+        'fulfilment.lastError': null
+      }
+    });
+    return { done: true, error: null };
+  } catch (error) {
+    const { attempts } = payment.fulfilment;
+    const delay = RETRY_DELAYS_MINUTES[Math.min(attempts, RETRY_DELAYS_MINUTES.length) - 1];
+    console.error(`[FULFILMENT] Order ${payment.orderId} is paid but not delivered (attempt ${attempts}):`, error);
+    await Payment.updateOne(ownLock, {
+      $set: {
+        'fulfilment.status': 'FAILED',
+        'fulfilment.lastError': String(error.message).slice(0, 500),
+        'fulfilment.nextAttemptAt':
+          attempts < MAX_FULFILMENT_ATTEMPTS ? new Date(Date.now() + delay * 60 * 1000) : null
+      }
+    });
+    return { done: false, error: error.message };
+  }
+};
+
 /**
  * Handle payment.captured event
  * Updates payment record to SUCCESS status and updates related entities
@@ -294,26 +378,11 @@ const handlePaymentCaptured = async (paymentEntity) => {
     metadata: payment.metadata ? Object.keys(payment.metadata) : 'none'
   });
 
-  if (payment.status === 'SUCCESS') {
-    console.log('[PAYMENT-CAPTURED] Payment already marked as successful, skipping');
-    return;
-  }
-
-  // Update payment record
-  payment.paymentId = paymentId;
-  payment.status = 'SUCCESS';
-  payment.purchaseDateTime = new Date();
-  payment.metadata = {
-    ...payment.metadata,
-    razorpayPaymentEntity: paymentEntity
-  };
-  await payment.save();
-
-  console.log('[PAYMENT-CAPTURED] Payment updated to SUCCESS');
-  console.log('[PAYMENT-CAPTURED] Calling updateRelatedEntities...');
-
-  // Update related entities
-  await updateRelatedEntities(payment);
+  await markPaymentSuccessful(payment, {
+    paymentId,
+    metadata: { razorpayPaymentEntity: paymentEntity }
+  });
+  await fulfilPayment(payment._id);
 
   console.log('[PAYMENT-CAPTURED] ========== END ==========');
 };
@@ -339,6 +408,11 @@ const handlePaymentFailed = async (paymentEntity) => {
 
   if (!payment) {
     console.error(`Payment not found for order: ${orderId}`);
+    return;
+  }
+
+  if (isSettledPayment(payment)) {
+    console.warn(`[WEBHOOK] Ignoring late failure event for settled order: ${orderId}`);
     return;
   }
 
@@ -405,24 +479,10 @@ const handleOrderPaid = async (orderEntity) => {
     metadata: payment.metadata ? Object.keys(payment.metadata) : 'none'
   });
 
-  if (payment.status === 'SUCCESS') {
-    console.log('[ORDER-PAID] Payment already marked as successful, skipping');
-    return;
-  }
-
-  payment.status = 'SUCCESS';
-  payment.purchaseDateTime = new Date();
-  payment.metadata = {
-    ...payment.metadata,
-    razorpayOrderEntity: orderEntity
-  };
-  await payment.save();
-
-  console.log('[ORDER-PAID] Payment updated to SUCCESS');
-  console.log('[ORDER-PAID] Calling updateRelatedEntities...');
-
-  // Update related entities
-  await updateRelatedEntities(payment);
+  await markPaymentSuccessful(payment, {
+    metadata: { razorpayOrderEntity: orderEntity }
+  });
+  await fulfilPayment(payment._id);
 
   console.log('[ORDER-PAID] ========== END ==========');
 };
@@ -469,7 +529,7 @@ const handlePaymentLinkPaid = async (paymentLinkEntity) => {
   });
 
   if (payment.status === 'SUCCESS') {
-    console.log('[PAYMENT-LINK-PAID] Payment already marked as successful, skipping');
+    await fulfilPayment(payment._id);
     return;
   }
 
@@ -521,15 +581,8 @@ const handlePaymentLinkPaid = async (paymentLinkEntity) => {
     };
   }
 
-  payment.status = 'SUCCESS';
-  payment.purchaseDateTime = new Date();
-  await payment.save();
-
-  console.log('[PAYMENT-LINK-PAID] Payment updated to SUCCESS');
-  console.log('[PAYMENT-LINK-PAID] Calling updateRelatedEntities...');
-
-  // Update related entities
-  await updateRelatedEntities(payment);
+  await markPaymentSuccessful(payment, { paymentId: payment.paymentId });
+  await fulfilPayment(payment._id);
 
   console.log('[PAYMENT-LINK-PAID] ========== END ==========');
 };
@@ -553,6 +606,11 @@ const handlePaymentLinkCancelled = async (paymentLinkEntity) => {
 
   if (!payment) {
     console.error(`Payment not found for order: ${orderId}`);
+    return;
+  }
+
+  if (isSettledPayment(payment)) {
+    console.warn(`[WEBHOOK] Ignoring late failure event for settled order: ${orderId}`);
     return;
   }
 
@@ -601,6 +659,11 @@ const handlePaymentLinkExpired = async (paymentLinkEntity) => {
 
   if (!payment) {
     console.error(`Payment not found for order: ${orderId}`);
+    return;
+  }
+
+  if (isSettledPayment(payment)) {
+    console.warn(`[WEBHOOK] Ignoring late failure event for settled order: ${orderId}`);
     return;
   }
 
@@ -795,6 +858,27 @@ const findOrCreateUser = async (userData) => {
   }
 };
 
+const addSoldTickets = async (eventId, count) => {
+  try {
+    await Event.updateOne({ _id: eventId }, [
+      {
+        $set: {
+          ticketsSold: { $add: [{ $ifNull: ['$ticketsSold', 0] }, count] },
+          availableSeats: {
+            $cond: [
+              { $gt: ['$availableSeats', 0] },
+              { $max: [0, { $subtract: ['$availableSeats', count] }] },
+              '$availableSeats'
+            ]
+          }
+        }
+      }
+    ]);
+  } catch (error) {
+    console.error('[ENROLLMENT] Ticket issued but event counts were not updated:', eventId, error.message);
+  }
+};
+
 /**
  * Create event enrollment and update event ticket counts
  * Creates an enrollment record for the buyer with all tickets (buyer + others)
@@ -812,8 +896,7 @@ const createEventEnrollment = async (payment) => {
     const { buyer, others = [], priceTierId, tierName, totalTickets = 1 } = payment.metadata;
 
     if (!buyer) {
-      console.error('[ENROLLMENT] No buyer information found in payment metadata');
-      return;
+      throw new Error('No buyer information found in payment metadata');
     }
 
     console.log('[ENROLLMENT] Buyer details:', {
@@ -864,6 +947,21 @@ const createEventEnrollment = async (payment) => {
       userId: buyerUser._id,
       eventId: payment.eventId
     });
+
+    const alreadyIssued =
+      existingEnrollment &&
+      (existingEnrollment.orderId === payment.orderId ||
+        existingEnrollment.fulfilledOrderIds?.includes(payment.orderId));
+
+    if (alreadyIssued) {
+      console.log('[ENROLLMENT] Tickets for this order already exist, continuing with notifications:', payment.orderId);
+      return {
+        enrollment: existingEnrollment,
+        buyerUser,
+        otherUsers,
+        event: payment.eventId ? await Event.findById(payment.eventId) : null
+      };
+    }
 
     if (existingEnrollment) {
       console.log('[ENROLLMENT] Enrollment already exists - checking for duplicate phones');
@@ -922,6 +1020,7 @@ const createEventEnrollment = async (payment) => {
       existingEnrollment.tickets = existingTickets;
       existingEnrollment.ticketCount = combinedTicketCount;
       existingEnrollment.ticketPrice = averageTicketPrice;
+      existingEnrollment.fulfilledOrderIds = [...(existingEnrollment.fulfilledOrderIds || []), payment.orderId];
 
       await existingEnrollment.save();
 
@@ -1018,21 +1117,7 @@ const createEventEnrollment = async (payment) => {
           }
         }
         if (event) {
-          event.ticketsSold = (event.ticketsSold || 0) + newTicketCount;
-
-          // Decrement availableSeats if it exists
-          if (event.availableSeats != null && event.availableSeats > 0) {
-            event.availableSeats = Math.max(0, event.availableSeats - newTicketCount);
-          }
-
-          await event.save();
-
-          console.log('[ENROLLMENT] Event ticket counts updated:', {
-            eventId: event._id,
-            ticketsSold: event.ticketsSold,
-            availableSeats: event.availableSeats,
-            addedTickets: newTicketCount
-          });
+          await addSoldTickets(event._id, newTicketCount);
         }
       }
 
@@ -1193,20 +1278,7 @@ const createEventEnrollment = async (payment) => {
         });
       }
       if (event) {
-        event.ticketsSold = (event.ticketsSold || 0) + totalTickets;
-
-        // Decrement availableSeats if it exists
-        if (event.availableSeats != null && event.availableSeats > 0) {
-          event.availableSeats = Math.max(0, event.availableSeats - totalTickets);
-        }
-
-        await event.save();
-
-        console.log('[ENROLLMENT] Event ticket counts updated:', {
-          eventId: event._id,
-          ticketsSold: event.ticketsSold,
-          availableSeats: event.availableSeats
-        });
+        await addSoldTickets(event._id, totalTickets);
       }
     }
 
@@ -1219,9 +1291,8 @@ const createEventEnrollment = async (payment) => {
     };
 
   } catch (error) {
-    console.error('[ENROLLMENT] Error creating enrollment:', error);
-    // Don't throw error - webhook should still succeed even if enrollment fails
-    return null;
+    console.error('[ENROLLMENT] Error creating enrollment:', error.message);
+    throw error;
   }
 };
 
@@ -1277,7 +1348,7 @@ const sendEnrollmentEmails = async (payment, enrollment, buyerUser, otherUsers, 
       console.log(`[WEBHOOK-NOTIFY] Processing buyer ticket for phone: ${buyerPhone} (normalized: ${normalizedBuyerPhone})`);
 
       // Build QR scan URL for ticket
-      const buyerQrScanUrl = `https://motivata.synquic.com/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${buyerUser._id.toString()}&eventId=${payment.eventId.toString()}&phone=${normalizedBuyerPhone}`;
+      const buyerQrScanUrl = `${ticketLinkHost()}/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${buyerUser._id.toString()}&eventId=${payment.eventId.toString()}&phone=${normalizedBuyerPhone}`;
 
       let buyerTicketBuffer;
       let buyerTicketUrl;
@@ -1406,7 +1477,7 @@ const sendEnrollmentEmails = async (payment, enrollment, buyerUser, otherUsers, 
         console.log(`[WEBHOOK-NOTIFY] Processing ticket for phone: ${otherPhone} (normalized: ${normalizedOtherPhone})`);
 
         // Build QR scan URL for ticket
-        const otherQrScanUrl = `https://motivata.synquic.com/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${payment.eventId.toString()}&phone=${normalizedOtherPhone}`;
+        const otherQrScanUrl = `${ticketLinkHost()}/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${payment.eventId.toString()}&phone=${normalizedOtherPhone}`;
 
         let ticketBuffer;
         let ticketUrl;
@@ -1839,9 +1910,7 @@ const confirmSessionBooking = async (payment) => {
     const { bookingReference } = payment.metadata || {};
 
     if (!bookingReference) {
-      console.error('[SESSION-WEBHOOK] FAILED: No booking reference found in payment metadata');
-      console.log('[SESSION-WEBHOOK] Available metadata keys:', Object.keys(payment.metadata || {}));
-      return;
+      throw new Error('No booking reference found in payment metadata');
     }
 
     console.log('[SESSION-WEBHOOK] Looking for booking with reference:', bookingReference);
@@ -1850,11 +1919,7 @@ const confirmSessionBooking = async (payment) => {
     const booking = await SessionBooking.findOne({ bookingReference });
 
     if (!booking) {
-      console.error('[SESSION-WEBHOOK] FAILED: Booking not found for reference:', bookingReference);
-      // Try to find any booking with similar reference for debugging
-      const allBookings = await SessionBooking.find({}).select('bookingReference status').limit(5);
-      console.log('[SESSION-WEBHOOK] Recent bookings in DB:', allBookings.map(b => ({ ref: b.bookingReference, status: b.status })));
-      return;
+      throw new Error(`Session booking not found: ${bookingReference}`);
     }
 
     console.log('[SESSION-WEBHOOK] Found booking:', {
@@ -1877,8 +1942,7 @@ const confirmSessionBooking = async (payment) => {
     const session = await Session.findById(booking.sessionId);
 
     if (!session) {
-      console.error('[SESSION-WEBHOOK] FAILED: Session not found for booking');
-      return;
+      throw new Error(`Session not found for booking: ${bookingReference}`);
     }
 
     console.log('[SESSION-WEBHOOK] Found session:', {
@@ -1903,8 +1967,7 @@ const confirmSessionBooking = async (payment) => {
 
   } catch (error) {
     console.error('[SESSION-WEBHOOK] EXCEPTION in confirmSessionBooking:', error.message);
-    console.error('[SESSION-WEBHOOK] Stack:', error.stack);
-    // Don't throw - webhook should still succeed
+    throw error;
   }
 };
 
@@ -2228,6 +2291,17 @@ const releaseReferralCode = async (payment) => {
   }
 };
 
+const completeLinkedRequest = async (payment, membership) => {
+  const linkedRequest = await MembershipRequest.findOne({
+    orderId: payment.orderId,
+    isDeleted: false,
+  });
+
+  if (linkedRequest && linkedRequest.status !== 'COMPLETED') {
+    await linkedRequest.markCompleted(payment.paymentId, membership._id);
+  }
+};
+
 /**
  * Confirm membership payment and activate membership
  * Updates UserMembership status and increments plan purchase count
@@ -2246,8 +2320,7 @@ const confirmMembershipPayment = async (payment) => {
     const { userMembershipId, phone, membershipPlanId } = payment.metadata || {};
 
     if (!userMembershipId) {
-      console.error('[MEMBERSHIP-WEBHOOK] No userMembershipId found in payment metadata');
-      return;
+      throw new Error('No membership id found in payment metadata');
     }
 
     console.log('[MEMBERSHIP-WEBHOOK] Looking for membership:', userMembershipId);
@@ -2255,8 +2328,7 @@ const confirmMembershipPayment = async (payment) => {
     const membership = await UserMembership.findById(userMembershipId);
 
     if (!membership) {
-      console.error('[MEMBERSHIP-WEBHOOK] Membership not found:', userMembershipId);
-      return;
+      throw new Error(`Membership not found: ${userMembershipId}`);
     }
 
     console.log('[MEMBERSHIP-WEBHOOK] Found membership:', {
@@ -2268,6 +2340,7 @@ const confirmMembershipPayment = async (payment) => {
 
     if (membership.paymentStatus === 'SUCCESS') {
       console.log('[MEMBERSHIP-WEBHOOK] Membership payment already confirmed, skipping');
+      await completeLinkedRequest(payment, membership);
       return;
     }
 
@@ -2281,19 +2354,7 @@ const confirmMembershipPayment = async (payment) => {
     // A Doer checkout writes a MembershipRequest in the DOER queue alongside the
     // membership, so the admin panel can show who bought what. Close it out here.
     // Plain in-app membership purchases have no such record — this is a no-op then.
-    const linkedRequest = await MembershipRequest.findOne({
-      orderId: payment.orderId,
-      isDeleted: false,
-    });
-    if (linkedRequest && linkedRequest.status !== 'COMPLETED') {
-      await linkedRequest.markCompleted(payment.paymentId, membership._id);
-      console.log(
-        '[MEMBERSHIP-WEBHOOK] Linked',
-        linkedRequest.requestType,
-        'request marked COMPLETED:',
-        linkedRequest._id
-      );
-    }
+    await completeLinkedRequest(payment, membership);
 
     const plan = await MembershipPlan.findById(membershipPlanId || membership.membershipPlanId);
     if (plan) {
@@ -2342,7 +2403,7 @@ const confirmMembershipPayment = async (payment) => {
     console.log('[MEMBERSHIP-WEBHOOK] Membership activation completed successfully');
   } catch (error) {
     console.error('[MEMBERSHIP-WEBHOOK] Error confirming membership payment:', error.message);
-    console.error('[MEMBERSHIP-WEBHOOK] Stack:', error.stack);
+    throw error;
   }
 };
 
@@ -2501,9 +2562,7 @@ const confirmMembershipRequestPayment = async (payment) => {
     }
 
     if (!request) {
-      console.error('[MEMBERSHIP-REQUEST-WEBHOOK] MembershipRequest not found');
-      console.error('[MEMBERSHIP-REQUEST-WEBHOOK] Tried requestId:', membershipRequestId, 'and orderId:', payment.orderId);
-      return;
+      throw new Error(`Membership request not found for order ${payment.orderId}`);
     }
 
     console.log('[MEMBERSHIP-REQUEST-WEBHOOK] Found request:', {
@@ -2518,15 +2577,20 @@ const confirmMembershipRequestPayment = async (payment) => {
     }
 
     if (request.status !== 'PAYMENT_SENT') {
-      console.log('[MEMBERSHIP-REQUEST-WEBHOOK] Request not in PAYMENT_SENT status, current:', request.status);
-      return;
+      throw new Error(`Membership request is ${request.status}, expected PAYMENT_SENT`);
     }
 
     // Get the approved plan
     const plan = await MembershipPlan.findById(planId || request.approvedPlanId);
 
     if (!plan) {
-      console.error('[MEMBERSHIP-REQUEST-WEBHOOK] Plan not found:', planId || request.approvedPlanId);
+      throw new Error(`Membership plan not found: ${planId || request.approvedPlanId}`);
+    }
+
+    const membershipOrderId = `MRQ_${payment.orderId}`;
+    const issuedMembership = await UserMembership.findOne({ orderId: membershipOrderId });
+    if (issuedMembership) {
+      await request.markCompleted(payment.paymentId, issuedMembership._id);
       return;
     }
 
@@ -2550,9 +2614,6 @@ const confirmMembershipRequestPayment = async (payment) => {
     // Check for existing user
     const normalizedPhone = (phone || request.phone).slice(-10);
     const user = await User.findOne({ phone: normalizedPhone, isDeleted: false });
-
-    // Generate order ID for UserMembership
-    const membershipOrderId = `MRQ_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
     // Create UserMembership record
     const userMembership = new UserMembership({
@@ -2600,7 +2661,7 @@ const confirmMembershipRequestPayment = async (payment) => {
     console.log('[MEMBERSHIP-REQUEST-WEBHOOK] ========== CONFIRM MEMBERSHIP REQUEST PAYMENT END ==========');
   } catch (error) {
     console.error('[MEMBERSHIP-REQUEST-WEBHOOK] Error confirming membership request payment:', error.message);
-    console.error('[MEMBERSHIP-REQUEST-WEBHOOK] Stack:', error.stack);
+    throw error;
   }
 };
 
@@ -2633,9 +2694,7 @@ const confirmFeatureRequestPayment = async (payment) => {
     }
 
     if (!request) {
-      console.error('[FEATURE-REQUEST-WEBHOOK] FeatureRequest not found');
-      console.error('[FEATURE-REQUEST-WEBHOOK] Tried requestId:', featureRequestId, 'and orderId:', payment.orderId);
-      return;
+      throw new Error(`Feature request not found for order ${payment.orderId}`);
     }
 
     console.log('[FEATURE-REQUEST-WEBHOOK] Found request:', {
@@ -2650,8 +2709,7 @@ const confirmFeatureRequestPayment = async (payment) => {
     }
 
     if (request.status !== 'PAYMENT_SENT') {
-      console.log('[FEATURE-REQUEST-WEBHOOK] Request not in PAYMENT_SENT status, current:', request.status);
-      return;
+      throw new Error(`Feature request is ${request.status}, expected PAYMENT_SENT`);
     }
 
     // Determine features to grant (from metadata or from request)
@@ -2660,8 +2718,7 @@ const confirmFeatureRequestPayment = async (payment) => {
       : request.approvedFeatures;
 
     if (!featuresToGrant || featuresToGrant.length === 0) {
-      console.error('[FEATURE-REQUEST-WEBHOOK] No features to grant');
-      return;
+      throw new Error('No features to grant on this request');
     }
 
     console.log('[FEATURE-REQUEST-WEBHOOK] Features to grant:', featuresToGrant);
@@ -2693,8 +2750,12 @@ const confirmFeatureRequestPayment = async (payment) => {
     const amountPerFeature = (payment.finalAmount || payment.amount) / featuresToGrant.length;
 
     for (const featureKey of featuresToGrant) {
-      // Generate unique order ID for each feature access record
-      const featureOrderId = `FRA_${featureKey}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const featureOrderId = `FRA_${featureKey}_${payment.orderId}`;
+      const issuedAccess = await UserFeatureAccess.findOne({ orderId: featureOrderId });
+      if (issuedAccess) {
+        userFeatureAccessIds.push(issuedAccess._id);
+        continue;
+      }
 
       // Get pricing info if available
       const pricing = await FeaturePricing.findByFeatureKey(featureKey);
@@ -2757,7 +2818,7 @@ const confirmFeatureRequestPayment = async (payment) => {
     console.log('[FEATURE-REQUEST-WEBHOOK] ========== CONFIRM FEATURE REQUEST PAYMENT END ==========');
   } catch (error) {
     console.error('[FEATURE-REQUEST-WEBHOOK] Error confirming feature request payment:', error.message);
-    console.error('[FEATURE-REQUEST-WEBHOOK] Stack:', error.stack);
+    throw error;
   }
 };
 
@@ -2828,8 +2889,7 @@ const confirmServicePayment = async (payment) => {
     }
 
     if (!serviceOrder) {
-      console.error('[SERVICE-WEBHOOK] FAILED: ServiceOrder not found for payment:', payment.orderId);
-      return;
+      throw new Error(`Service order not found for order ${payment.orderId}`);
     }
 
     console.log('[SERVICE-WEBHOOK] Found ServiceOrder:', {
@@ -2844,10 +2904,6 @@ const confirmServicePayment = async (payment) => {
       console.log('[SERVICE-WEBHOOK] ServiceOrder already marked as successful, skipping');
       return;
     }
-
-    // Update service order to SUCCESS
-    await serviceOrder.markAsSuccess(payment.paymentId);
-    console.log('[SERVICE-WEBHOOK] ServiceOrder marked as SUCCESS');
 
     // Check if user exists
     const normalizedPhone = serviceOrder.phone.slice(-10);
@@ -2878,7 +2934,17 @@ const confirmServicePayment = async (payment) => {
     // Create subscriptions for each service
     console.log('[SERVICE-WEBHOOK] Creating subscriptions for', serviceOrder.services.length, 'service(s)');
 
+    const issuedServiceIds = (await UserServiceSubscription.find({ serviceOrderId: serviceOrder._id }).select('serviceId'))
+      .map((subscription) => subscription.serviceId.toString());
+    const failedServices = [];
+
     for (const serviceItem of serviceOrder.services) {
+      const issuedIndex = issuedServiceIds.indexOf(serviceItem.serviceId.toString());
+      if (issuedIndex !== -1) {
+        issuedServiceIds.splice(issuedIndex, 1);
+        continue;
+      }
+
       try {
         // Calculate end date if duration is specified
         let endDate = null;
@@ -2919,8 +2985,16 @@ const confirmServicePayment = async (payment) => {
       } catch (subError) {
         console.error('[SERVICE-WEBHOOK] Error creating subscription for service:', serviceItem.serviceName, subError.message);
         // Continue with other services even if one fails
+        failedServices.push(`${serviceItem.serviceName}: ${subError.message}`);
       }
     }
+
+    if (failedServices.length > 0) {
+      throw new Error(`Subscription not created for ${failedServices.join('; ')}`);
+    }
+
+    await serviceOrder.markAsSuccess(payment.paymentId);
+    console.log('[SERVICE-WEBHOOK] ServiceOrder marked as SUCCESS');
 
     // Increment coupon usage if coupon was used
     if (payment.couponCode) {
@@ -2961,8 +3035,7 @@ const confirmServicePayment = async (payment) => {
 
   } catch (error) {
     console.error('[SERVICE-WEBHOOK] EXCEPTION in confirmServicePayment:', error.message);
-    console.error('[SERVICE-WEBHOOK] Stack:', error.stack);
-    // Don't throw - webhook should still succeed
+    throw error;
   }
 };
 
@@ -3131,6 +3204,14 @@ const updateRelatedEntities = async (payment) => {
     return;
   }
 
+  if (!payment.eventId) {
+    if (payment.metadata?.buyer?.phone) {
+      await findOrCreateUser(payment.metadata.buyer);
+    }
+    console.log(`[UPDATE-ENTITIES] ${payment.type} payment has no event, no ticket to issue`);
+    return;
+  }
+
   console.log('[UPDATE-ENTITIES] Detected EVENT type payment (default flow)');
   // Default: EVENT type - existing flow
   // Create users and event enrollment
@@ -3162,11 +3243,15 @@ const updateRelatedEntities = async (payment) => {
 
   // Increment coupon usage if coupon was used
   if (payment.couponCode) {
-    await Coupon.findOneAndUpdate(
-      { code: payment.couponCode },
-      { $inc: { usageCount: 1 } }
-    );
-    console.log(`✓ Coupon usage incremented: ${payment.couponCode}`);
+    try {
+      await Coupon.findOneAndUpdate(
+        { code: payment.couponCode },
+        { $inc: { usageCount: 1 } }
+      );
+      console.log(`✓ Coupon usage incremented: ${payment.couponCode}`);
+    } catch (couponError) {
+      console.error('[UPDATE-ENTITIES] Ticket issued but coupon usage was not counted:', couponError.message);
+    }
   }
 
   console.log('✓ Payment processed. Users, enrollment, and emails sent successfully.');

@@ -209,6 +209,8 @@ userMembershipSchema.index({ membershipPlanId: 1, status: 1 });
 userMembershipSchema.index({ userId: 1, status: 1, isDeleted: 1 });
 userMembershipSchema.index({ paymentStatus: 1, status: 1 });
 
+const hasNoExpiry = (endDate) => !endDate || new Date(endDate).getTime() <= 1000;
+
 // Virtual to check if membership is currently active
 userMembershipSchema.virtual('isCurrentlyActive').get(function () {
   // Must have successful payment and ACTIVE status
@@ -222,6 +224,9 @@ userMembershipSchema.virtual('isCurrentlyActive').get(function () {
   }
 
   const now = new Date();
+  if (hasNoExpiry(this.endDate)) {
+    return this.startDate <= now;
+  }
   return this.startDate <= now && this.endDate > now;
 });
 
@@ -236,6 +241,10 @@ userMembershipSchema.virtual('isExpired').get(function () {
     return false;
   }
 
+  if (hasNoExpiry(this.endDate)) {
+    return false;
+  }
+
   const now = new Date();
   return this.endDate <= now;
 });
@@ -247,7 +256,7 @@ userMembershipSchema.virtual('daysRemaining').get(function () {
   }
 
   // Lifetime memberships return Infinity (never expires)
-  if (this.isLifetime) {
+  if (this.isLifetime || hasNoExpiry(this.endDate)) {
     return Infinity;
   }
 

@@ -4,6 +4,7 @@
  * @module controllers/directTicket
  */
 
+import { ticketLinkHost } from "../../utils/ticketLink.util.js";
 import * as XLSX from "xlsx";
 import OfflineCash from "../../schema/OfflineCash.schema.js";
 import CashEventEnrollment from "../../schema/CashEventEnrollment.schema.js";
@@ -17,7 +18,7 @@ import { uploadQRCodeToCloudinary } from "../../utils/qrcode.util.js";
 import { generateTicketImage, uploadTicketImageToCloudinary } from "../../utils/ticketImage.util.js";
 import bcrypt from "bcryptjs";
 
-const BASE_URL = process.env.BASE_URL || "https://motivata.synquic.com/api";
+const BASE_URL = process.env.BASE_URL || `${ticketLinkHost()}/api`;
 
 /**
  * Check if admin has access to event

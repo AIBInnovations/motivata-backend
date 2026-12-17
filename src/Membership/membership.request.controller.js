@@ -15,6 +15,7 @@ import responseUtil from '../../utils/response.util.js';
 import { razorpayInstance } from '../../utils/razorpay.util.js';
 import { sendPaymentLinkNotifications } from '../../utils/notification.util.js';
 import { validateCouponForType } from '../Enrollment/coupon.controller.js';
+import { membershipPeriod } from '../../utils/membershipPeriod.util.js';
 
 // Helper function to normalize phone number
 const normalizePhone = (phone) => {
@@ -537,9 +538,7 @@ export const createDoerCheckout = async (req, res) => {
     });
 
     // Step 6 — the membership, pending until the webhook confirms the money
-    const startDate = new Date();
-    const endDate = new Date(startDate);
-    endDate.setDate(endDate.getDate() + (plan.durationInDays || 365));
+    const period = membershipPeriod(plan);
 
     const userMembership = await UserMembership.create({
       phone: normalizedPhone,
@@ -548,8 +547,7 @@ export const createDoerCheckout = async (req, res) => {
       orderId: razorpayOrder.id,
       purchaseMethod: 'IN_APP',
       amountPaid: finalAmount,
-      startDate,
-      endDate,
+      ...period,
       status: 'ACTIVE',
       paymentStatus: 'PENDING',
       // Tagged here too, so college reports run straight off memberships
@@ -997,7 +995,7 @@ export const approveMembershipRequest = async (req, res) => {
         requestId: request._id.toString(),
         planId: plan._id.toString(),
         planName: plan.name,
-        durationInDays: plan.durationInDays.toString(),
+        durationInDays: String(plan.durationInDays ?? 0),
       },
       callback_url: `${process.env.BASE_URL || 'https://motivata.in'}/membership-payment-success`,
       callback_method: 'get',

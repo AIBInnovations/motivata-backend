@@ -3,17 +3,18 @@ import User from "../../schema/User.schema.js";
 import UserMembership from "../../schema/UserMembership.schema.js";
 import UserChallenge from "../Challenge/userChallenge.schema.js";
 import Challenge from "../Challenge/challenge.schema.js";
+import { CATEGORY_KEYS } from "../Challenge/challenge.categories.js";
 import responseUtil from "../../utils/response.util.js";
 import { notifyUsers } from "../../services/userNotification.service.js";
 
 const TITLE_MAX = 65;
 const BODY_MAX = 240;
-const AUDIENCES = ["ALL", "MEMBERS", "CHALLENGE"];
+const AUDIENCES = ["ALL", "MEMBERS", "CHALLENGE", "CHALLENGE_CATEGORY"];
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
 const recentSends = new Map();
 
-const sendKey = ({ title, message, audience, challengeId }) =>
-  [audience, challengeId || "", title.toLowerCase(), message.toLowerCase()].join("|");
+const sendKey = ({ title, message, audience, challengeId, challengeCategory }) =>
+  [audience, challengeId || challengeCategory || "", title.toLowerCase(), message.toLowerCase()].join("|");
 
 const claimSend = (key) => {
   const now = Date.now();
@@ -40,10 +41,14 @@ const activeMemberUserIds = async () => {
   return User.find({ isDeleted: false, phone: { $in: suffixes.map((s) => new RegExp(`${s}$`)) } }).distinct("_id");
 };
 
-const resolveAudience = async ({ audience, challengeId }) => {
+const resolveAudience = async ({ audience, challengeId, challengeCategory }) => {
   if (audience === "MEMBERS") return activeMemberUserIds();
   if (audience === "CHALLENGE") {
     return UserChallenge.find({ challengeId, status: "active" }).distinct("userId");
+  }
+  if (audience === "CHALLENGE_CATEGORY") {
+    const challengeIds = await Challenge.find({ category: challengeCategory }).distinct("_id");
+    return UserChallenge.find({ challengeId: { $in: challengeIds }, status: "active" }).distinct("userId");
   }
   return User.find({ isDeleted: false }).distinct("_id");
 };
@@ -52,16 +57,21 @@ const readPayload = (body) => {
   const title = String(body?.title || "").trim();
   const message = String(body?.body || "").trim();
   const audience = String(body?.audience || "ALL").toUpperCase();
-  const challengeId = body?.challengeId ? String(body.challengeId) : null;
+  const challengeId = audience === "CHALLENGE" && body?.challengeId ? String(body.challengeId) : null;
+  const challengeCategory =
+    audience === "CHALLENGE_CATEGORY" ? String(body?.challengeCategory || "").toLowerCase() : null;
 
   if (!title) return { error: "Title is required" };
   if (title.length > TITLE_MAX) return { error: `Title cannot exceed ${TITLE_MAX} characters` };
   if (message.length > BODY_MAX) return { error: `Message cannot exceed ${BODY_MAX} characters` };
-  if (!AUDIENCES.includes(audience)) return { error: "Audience must be ALL, MEMBERS or CHALLENGE" };
+  if (!AUDIENCES.includes(audience)) return { error: `Audience must be one of: ${AUDIENCES.join(", ")}` };
   if (audience === "CHALLENGE" && !mongoose.Types.ObjectId.isValid(challengeId || "")) {
     return { error: "Pick a challenge for this audience" };
   }
-  return { title, message, audience, challengeId };
+  if (audience === "CHALLENGE_CATEGORY" && !CATEGORY_KEYS.includes(challengeCategory)) {
+    return { error: "Pick a challenge category for this audience" };
+  }
+  return { title, message, audience, challengeId, challengeCategory };
 };
 
 export const previewBroadcast = async (req, res) => {
@@ -102,7 +112,7 @@ export const sendBroadcast = async (req, res) => {
     const adminId = req.user?.id;
     notifyUsers({
       userIds,
-      category: payload.audience === "CHALLENGE" ? "CHALLENGES" : "GENERAL",
+      category: payload.audience.startsWith("CHALLENGE") ? "CHALLENGES" : "GENERAL",
       type: "ADMIN_BROADCAST",
       title: payload.title,
       body: payload.message,

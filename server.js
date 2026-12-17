@@ -11,6 +11,7 @@ import { cleanupDeletedUsers } from "./scripts/cleanupDeletedUsers.js";
 import { startCalendlySyncJob } from "./services/calendlySync.service.js";
 import { startChallengeReminderJobs } from "./services/challengeReminder.service.js";
 import { startEngagementReminderJobs } from "./services/engagementReminder.service.js";
+import { startPaymentRetryJob } from "./services/paymentRetry.service.js";
 
 const PORT = process.env.PORT || 3000;
 
@@ -48,7 +49,7 @@ const startServer = async () => {
     await connectDB();
 
     if (process.env.RUN_BACKGROUND_JOBS === "false") {
-      console.log("> Background jobs disabled (RUN_BACKGROUND_JOBS=false): feature seed, cash audit, user cleanup, Calendly sync, challenge reminders, event and SOS reminders");
+      console.log("> Background jobs disabled (RUN_BACKGROUND_JOBS=false): feature seed, cash audit, user cleanup, Calendly sync, challenge reminders, event and SOS reminders, paid order retry");
     } else {
       // Seed feature access data on startup (non-blocking)
       seedFeatureAccess().catch((err) => {
@@ -72,6 +73,8 @@ const startServer = async () => {
       startChallengeReminderJobs();
 
       startEngagementReminderJobs();
+
+      startPaymentRetryJob();
     }
 
     app.listen(PORT, () => {

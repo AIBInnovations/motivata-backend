@@ -3,6 +3,7 @@
  * @module controllers/sos
  */
 
+import { resolveCalendlySchedule } from "../../utils/calendlyBooking.util.js";
 import SOSProgram from "./schemas/sosProgram.schema.js";
 import SOSQuiz from "./schemas/sosQuiz.schema.js";
 import UserSOSProgress from "./schemas/userSOSProgress.schema.js";
@@ -1557,6 +1558,9 @@ export const confirmSchedule = async (req, res) => {
       return responseUtil.notFound(res, "Program not found");
     }
 
+    const details = await resolveCalendlySchedule({ inviteeUri: calendlyInviteeUri, clientTime: scheduledAt });
+    const startTime = details?.startTime || null;
+
     let progress = await UserSOSProgress.findOne({ userId, programId });
 
     if (!progress) {
@@ -1566,12 +1570,12 @@ export const confirmSchedule = async (req, res) => {
         programId,
         status: "not_started",
         schedulingStatus: "scheduled",
-        scheduledAt: scheduledAt ? new Date(scheduledAt) : new Date(),
+        scheduledAt: startTime,
         calendlyInviteeUri: calendlyInviteeUri || null,
       });
     } else {
       progress.schedulingStatus = "scheduled";
-      progress.scheduledAt = scheduledAt ? new Date(scheduledAt) : new Date();
+      if (startTime) progress.scheduledAt = startTime;
       if (calendlyInviteeUri) progress.calendlyInviteeUri = calendlyInviteeUri;
     }
 
