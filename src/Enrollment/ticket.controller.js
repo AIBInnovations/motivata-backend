@@ -3,6 +3,7 @@
  * @module controllers/ticket
  */
 
+import { ticketLinkHost } from '../../utils/ticketLink.util.js';
 import jwt from "jsonwebtoken";
 import QRCode from "qrcode";
 import EventEnrollment from "../../schema/EventEnrollment.schema.js";
@@ -399,7 +400,7 @@ export const generateMockQRLink = async (req, res) => {
     // Generate QR scan links for each ticket (phone number)
     const qrScanLinks = [];
     for (const [phone, ticket] of enrollment.tickets) {
-      const qrScanLink = `https://motivata.synquic.com/api/app/tickets/qr-scan?enrollmentId=${enrollmentId}&userId=${enrollment.userId}&eventId=${enrollment.eventId}&phone=${phone}`;
+      const qrScanLink = `${ticketLinkHost()}/api/app/tickets/qr-scan?enrollmentId=${enrollmentId}&userId=${enrollment.userId}&eventId=${enrollment.eventId}&phone=${phone}`;
       qrScanLinks.push({
         phone,
         qrScanLink,

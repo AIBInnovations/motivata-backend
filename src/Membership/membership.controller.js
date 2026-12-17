@@ -13,6 +13,7 @@ import { razorpayInstance } from "../../utils/razorpay.util.js";
 import { validateCouponForType } from "../Enrollment/coupon.controller.js";
 import { getAccessTier } from "../../middleware/membership.middleware.js";
 import { getPaywallLocks } from "../FeatureAccess/paywallGates.js";
+import { membershipPeriod } from "../../utils/membershipPeriod.util.js";
 
 // Helper function to normalize phone number
 const normalizePhone = (phone) => {
@@ -446,9 +447,7 @@ export const createUserMembershipAdmin = async (req, res) => {
       isDeleted: false,
     });
 
-    const startDate = new Date();
-    const endDate = new Date(startDate);
-    endDate.setDate(endDate.getDate() + plan.durationInDays);
+    const period = membershipPeriod(plan);
 
     const orderId = `ADMIN_${Date.now()}_${Math.random()
       .toString(36)
@@ -461,8 +460,7 @@ export const createUserMembershipAdmin = async (req, res) => {
       orderId,
       purchaseMethod: "ADMIN",
       amountPaid: amountPaid !== undefined ? amountPaid : plan.price,
-      startDate,
-      endDate,
+      ...period,
       status: "ACTIVE",
       paymentStatus: "SUCCESS",
       planSnapshot: {
@@ -662,9 +660,7 @@ export const createMembershipPaymentOrder = async (req, res) => {
 
     // Step 6: Create UserMembership record
     console.log(`${logPrefix} [STEP 6] Creating UserMembership record...`);
-    const startDate = new Date();
-    const endDate = new Date(startDate);
-    endDate.setDate(endDate.getDate() + plan.durationInDays);
+    const period = membershipPeriod(plan);
 
     const userMembership = new UserMembership({
       phone: normalizedPhone,
@@ -673,8 +669,7 @@ export const createMembershipPaymentOrder = async (req, res) => {
       orderId: razorpayOrder.id,
       purchaseMethod: "IN_APP",
       amountPaid: finalAmount,
-      startDate,
-      endDate,
+      ...period,
       status: "ACTIVE",
       paymentStatus: "PENDING",
       planSnapshot: {
@@ -1215,6 +1210,10 @@ export const extendUserMembership = async (req, res) => {
         res,
         "Cannot extend cancelled or refunded membership"
       );
+    }
+
+    if (membership.isLifetime || !membership.endDate) {
+      return responseUtil.badRequest(res, "This is a lifetime membership. It has no end date to extend");
     }
 
     await membership.extend(additionalDays);

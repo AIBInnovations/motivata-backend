@@ -8,9 +8,20 @@ import Joi from 'joi';
 import * as userAuthController from './user.auth.controller.js';
 import { authenticate, isAdmin } from '../../middleware/auth.middleware.js';
 import { validateBody, validateParams, userSchemas, schemas } from '../../middleware/validation.middleware.js';
-import { loginLimiter } from '../../middleware/rateLimit.middleware.js';
+import { loginLimiter, otpSendLimiter, otpVerifyLimiter } from '../../middleware/rateLimit.middleware.js';
+import {
+  requireLegacyLogin,
+  loadOtpChallenge,
+  sendOtp,
+  verifyOtp,
+  registerWithOtp,
+} from './otp.auth.controller.js';
 
 const router = express.Router();
+
+router.post('/otp/send', validateBody(userSchemas.otpSend), otpSendLimiter, sendOtp);
+router.post('/otp/verify', validateBody(userSchemas.otpVerify), loadOtpChallenge, otpVerifyLimiter, verifyOtp);
+router.post('/otp/register', validateBody(userSchemas.otpRegister), registerWithOtp);
 
 /**
  * Public routes (no authentication required)
@@ -26,6 +37,7 @@ const router = express.Router();
  * @returns {Object} User data and tokens
  */
 router.post('/register',
+  requireLegacyLogin,
   validateBody(userSchemas.register),
   userAuthController.register
 );
@@ -38,6 +50,7 @@ router.post('/register',
  * @returns {Object} User data and tokens
  */
 router.post('/login',
+  requireLegacyLogin,
   loginLimiter,
   validateBody(userSchemas.login),
   userAuthController.login
@@ -51,6 +64,7 @@ router.post('/login',
  * @returns {Object} User data and tokens
  */
 router.post('/login-phone',
+  requireLegacyLogin,
   loginLimiter,
   validateBody(userSchemas.loginWithPhone),
   userAuthController.loginWithPhone

@@ -3,6 +3,7 @@
  * @module controllers/payment
  */
 
+import { fulfilPayment } from '../razorpay/razorpay.webhook.js';
 import Payment from '../../schema/Payment.schema.js';
 import Coupon from '../../schema/Coupon.schema.js';
 import Event from '../../schema/Event.schema.js';
@@ -432,6 +433,31 @@ export const getPaymentById = async (req, res) => {
   }
 };
 
+export const retryPaymentFulfilment = async (req, res) => {
+  try {
+    const payment = await Payment.findById(req.params.id).select('orderId status fulfilment');
+
+    if (!payment) {
+      return responseUtil.notFound(res, 'Payment not found');
+    }
+
+    const result = await fulfilPayment(payment._id, { retryFailed: true });
+
+    if (!result) {
+      return responseUtil.conflict(res, 'This payment is already delivered or is being processed right now');
+    }
+
+    if (!result.done) {
+      return responseUtil.custom(res, 422, `Still could not deliver: ${result.error}`, null, 'FULFILMENT_FAILED');
+    }
+
+    return responseUtil.success(res, 'Delivered successfully', { orderId: payment.orderId });
+  } catch (error) {
+    console.error('Retry payment fulfilment error:', error);
+    return responseUtil.internalError(res, 'Failed to retry this payment', error.message);
+  }
+};
+
 /**
  * Get all payments with filters (Admin only)
  * @param {Object} req - Express request object
@@ -449,7 +475,8 @@ export const getAllPayments = async (req, res) => {
       type,
       eventId,
       sessionId,
-      paymentMethod
+      paymentMethod,
+      fulfilment
     } = req.query;
 
     // Build query
@@ -459,6 +486,7 @@ export const getAllPayments = async (req, res) => {
     if (type) query.type = type;
     if (eventId) query.eventId = eventId;
     if (sessionId) query.sessionId = sessionId;
+    if (fulfilment) query['fulfilment.status'] = String(fulfilment);
 
     // Filter by payment method
     if (paymentMethod === 'CASH') {

@@ -87,12 +87,12 @@ router.get("/sos-scheduled", async (req, res) => {
 
   console.log("[CALENDLY-CALLBACK] SOS scheduled callback received:", { sosId, status, invitee_uuid });
 
-  const scheduledAt = (await fetchScheduledTime(invitee_uuid)) || new Date();
+  const scheduledAt = await fetchScheduledTime(invitee_uuid);
 
   const params = new URLSearchParams();
   if (sosId) params.set("sosId", sosId);
   if (status) params.set("status", status);
-  params.set("scheduledAt", scheduledAt.toISOString());
+  if (scheduledAt) params.set("scheduledAt", scheduledAt.toISOString());
 
   const appDeepLink = `motivata://sos/schedule-confirmed?${params.toString()}`;
   console.log("[CALENDLY-CALLBACK] Redirecting to:", appDeepLink);
@@ -115,23 +115,19 @@ router.get("/session-scheduled", async (req, res) => {
 
   // Try to get real scheduled time from Calendly API
   const details = await fetchInviteeDetails(invitee_uuid);
-  const scheduledAt = details?.startTime || new Date();
-  console.log("[CALENDLY-CALLBACK] Scheduled at:", scheduledAt, details ? "(from Calendly API)" : "(fallback: now)");
+  const scheduledAt = details?.startTime || null;
+  console.log("[CALENDLY-CALLBACK] Scheduled at:", scheduledAt || "not known yet, the Calendly sync will fill it");
 
   // Immediately save to DB — don't rely solely on the app deep link
-  if (bookingId) {
+  if (bookingId && details) {
     try {
       const booking = await SessionBooking.findById(bookingId);
-      if (booking && booking.status === "scheduled" && !details) {
-        console.log("[CALENDLY-CALLBACK] Booking already scheduled and Calendly details unavailable — not changed:", bookingId);
-      } else if (booking) {
+      if (booking) {
         const decision = await scheduleBookingFromCalendly(booking, {
           startTime: scheduledAt,
-          inviteeUri:
-            details?.inviteeUri ||
-            (invitee_uuid ? `https://api.calendly.com/event_invitees/${invitee_uuid}` : undefined),
-          oldInviteeUri: details?.oldInviteeUri,
-          joinUrl: details?.joinUrl,
+          inviteeUri: details.inviteeUri,
+          oldInviteeUri: details.oldInviteeUri,
+          joinUrl: details.joinUrl,
         });
         console.log("[CALENDLY-CALLBACK] Booking", bookingId, decision.allowed ? "saved" : "not changed", decision.reason, "→", scheduledAt);
       }
@@ -143,7 +139,7 @@ router.get("/session-scheduled", async (req, res) => {
   const params = new URLSearchParams();
   if (bookingId) params.set("bookingId", bookingId);
   if (sessionId) params.set("sessionId", sessionId);
-  params.set("scheduledAt", scheduledAt.toISOString());
+  if (scheduledAt) params.set("scheduledAt", scheduledAt.toISOString());
 
   const appDeepLink = `motivata://session/schedule-confirmed?${params.toString()}`;
   console.log("[CALENDLY-CALLBACK] Redirecting to:", appDeepLink);

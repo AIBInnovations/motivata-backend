@@ -3,6 +3,7 @@
  * @module controllers/offlineCash
  */
 
+import { ticketLinkHost } from "../../utils/ticketLink.util.js";
 import OfflineCash from "../../schema/OfflineCash.schema.js";
 import CashEventEnrollment from "../../schema/CashEventEnrollment.schema.js";
 import EventEnrollment from "../../schema/EventEnrollment.schema.js";
@@ -16,7 +17,7 @@ import { uploadQRCodeToCloudinary, generateVoucherQRCode, uploadVoucherQRCodeToC
 import { generateTicketImage, uploadTicketImageToCloudinary } from "../../utils/ticketImage.util.js";
 import bcrypt from "bcryptjs";
 
-const BASE_URL = process.env.BASE_URL || "https://motivata.synquic.com/api";
+const BASE_URL = process.env.BASE_URL || `${ticketLinkHost()}/api`;
 
 /**
  * Check if admin has access to event

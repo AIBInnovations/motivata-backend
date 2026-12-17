@@ -6,7 +6,8 @@
 import express from 'express';
 import {
   getAllPayments,
-  getPaymentById
+  getPaymentById,
+  retryPaymentFulfilment
 } from './payment.controller.js';
 import { authenticate, isAdmin } from '../../middleware/auth.middleware.js';
 import { validateParams, validateQuery, paymentSchemas } from '../../middleware/validation.middleware.js';
@@ -39,6 +40,12 @@ router.get(
   '/:id',
   validateParams(paymentSchemas.paymentId),
   getPaymentById
+);
+
+router.post(
+  '/:id/retry-fulfilment',
+  validateParams(paymentSchemas.paymentId),
+  retryPaymentFulfilment
 );
 
 export default router;

@@ -22,6 +22,47 @@ import {
   deriveAchievements,
 } from '../../utils/achievements.util.js';
 
+export const restoreDeletedUserData = async (userId, label) => {
+  try {
+    await Promise.all([
+      Connect.updateMany(
+        { $or: [{ follower: userId }, { following: userId }], isDeleted: true },
+        { $set: { isDeleted: false, deletedAt: null } }
+      ).setOptions({ includeDeleted: true }),
+      Like.updateMany(
+        { user: userId, isDeleted: true },
+        { $set: { isDeleted: false, deletedAt: null } }
+      ).setOptions({ includeDeleted: true }),
+      Post.updateMany(
+        { author: userId, isDeleted: true },
+        { $set: { isDeleted: false, deletedAt: null } }
+      ),
+    ]);
+
+    const clubMemberships = await ClubMember.find({
+      user: userId,
+      status: 'APPROVED',
+      isDeleted: true
+    }).setOptions({ includeDeleted: true }).select('club');
+
+    if (clubMemberships.length > 0) {
+      const clubIds = clubMemberships.map(m => m.club);
+      await ClubMember.updateMany(
+        { user: userId, isDeleted: true },
+        { $set: { isDeleted: false, deletedAt: null } }
+      ).setOptions({ includeDeleted: true });
+      await Club.updateMany(
+        { _id: { $in: clubIds } },
+        { $inc: { memberCount: 1 } }
+      );
+    }
+
+    console.log(`[${label}] Restored all related data for reactivated user:`, userId);
+  } catch (restoreError) {
+    console.error(`[${label}] Error restoring related data:`, restoreError);
+  }
+};
+
 /**
  * Register a new user
  * @async
@@ -46,6 +87,10 @@ export const register = async (req, res) => {
       ],
       isDeleted: true
     }).setOptions({ includeDeleted: true });
+
+    if (softDeletedUser && req.phoneVerified && softDeletedUser.phone !== phone) {
+      return responseUtil.conflict(res, 'Email already registered');
+    }
 
     if (softDeletedUser) {
       const deletedAt = new Date(softDeletedUser.deletedAt);
@@ -80,45 +125,7 @@ export const register = async (req, res) => {
         await softDeletedUser.save();
 
         // Restore related soft-deleted data (Connect, Likes, Posts, ClubMembers)
-        const userId = softDeletedUser._id;
-        try {
-          await Promise.all([
-            Connect.updateMany(
-              { $or: [{ follower: userId }, { following: userId }], isDeleted: true },
-              { $set: { isDeleted: false, deletedAt: null } }
-            ).setOptions({ includeDeleted: true }),
-            Like.updateMany(
-              { user: userId, isDeleted: true },
-              { $set: { isDeleted: false, deletedAt: null } }
-            ).setOptions({ includeDeleted: true }),
-            Post.updateMany(
-              { author: userId, isDeleted: true },
-              { $set: { isDeleted: false, deletedAt: null } }
-            ),
-          ]);
-
-          const clubMemberships = await ClubMember.find({
-            user: userId,
-            status: 'APPROVED',
-            isDeleted: true
-          }).setOptions({ includeDeleted: true }).select('club');
-
-          if (clubMemberships.length > 0) {
-            const clubIds = clubMemberships.map(m => m.club);
-            await ClubMember.updateMany(
-              { user: userId, isDeleted: true },
-              { $set: { isDeleted: false, deletedAt: null } }
-            ).setOptions({ includeDeleted: true });
-            await Club.updateMany(
-              { _id: { $in: clubIds } },
-              { $inc: { memberCount: 1 } }
-            );
-          }
-
-          console.log('[REGISTER] Restored all related data for reactivated user:', userId);
-        } catch (restoreError) {
-          console.error('[REGISTER] Error restoring related data:', restoreError);
-        }
+        await restoreDeletedUserData(softDeletedUser._id, 'REGISTER');
 
         const userData = softDeletedUser.toObject();
         delete userData.password;
@@ -352,42 +359,7 @@ export const loginWithPhone = async (req, res) => {
       user.fcmTokens = [];
 
       // Restore related soft-deleted data
-      try {
-        await Promise.all([
-          Connect.updateMany(
-            { $or: [{ follower: user._id }, { following: user._id }], isDeleted: true },
-            { $set: { isDeleted: false, deletedAt: null } }
-          ).setOptions({ includeDeleted: true }),
-          Like.updateMany(
-            { user: user._id, isDeleted: true },
-            { $set: { isDeleted: false, deletedAt: null } }
-          ).setOptions({ includeDeleted: true }),
-          Post.updateMany(
-            { author: user._id, isDeleted: true },
-            { $set: { isDeleted: false, deletedAt: null } }
-          ),
-        ]);
-
-        const clubMemberships = await ClubMember.find({
-          user: user._id, status: 'APPROVED', isDeleted: true
-        }).setOptions({ includeDeleted: true }).select('club');
-
-        if (clubMemberships.length > 0) {
-          const clubIds = clubMemberships.map(m => m.club);
-          await ClubMember.updateMany(
-            { user: user._id, isDeleted: true },
-            { $set: { isDeleted: false, deletedAt: null } }
-          ).setOptions({ includeDeleted: true });
-          await Club.updateMany(
-            { _id: { $in: clubIds } },
-            { $inc: { memberCount: 1 } }
-          );
-        }
-
-        console.log('[LOGIN-PHONE] Restored all related data for reactivated user:', user._id);
-      } catch (restoreError) {
-        console.error('[LOGIN-PHONE] Error restoring related data:', restoreError);
-      }
+      await restoreDeletedUserData(user._id, 'LOGIN-PHONE');
     }
 
     // Generate tokens

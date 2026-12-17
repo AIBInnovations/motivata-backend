@@ -9,6 +9,9 @@ export const bookingGrantsMeetingLink = (booking) => {
   );
 };
 
+export const bookingGrantsCalendlyLink = (booking) =>
+  bookingGrantsMeetingLink(booking) && ["confirmed", "scheduled"].includes(booking.status);
+
 export const normalizeFocusArea = (value) => {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
