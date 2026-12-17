@@ -19,14 +19,19 @@ const TIMEZONE = "Asia/Kolkata";
 /**
  * Check whether a UserChallenge has today's tasks all done.
  */
-const hasCompletedToday = (userChallenge) => {
+export const hasAnsweredToday = (userChallenge) => {
   const todayKey = dateKeyIST();
 
   const entry = (userChallenge.dailyProgress || []).find(
     (d) => dateKeyIST(d.date) === todayKey
   );
 
-  return Boolean(entry && entry.allTasksCompleted);
+  return Boolean(
+    entry &&
+      (entry.allTasksCompleted ||
+        entry.status === "skipped" ||
+        (entry.tasks || []).some((task) => task.status === "skipped"))
+  );
 };
 
 /**
@@ -50,7 +55,7 @@ const runReminderPass = async () => {
       return;
     }
 
-    const pending = activeUCs.filter((uc) => uc.challengeId && !hasCompletedToday(uc));
+    const pending = activeUCs.filter((uc) => uc.challengeId && !hasAnsweredToday(uc));
 
     if (pending.length === 0) {
       console.log("[CHALLENGE-REMINDER] All active users up to date — nothing to send");

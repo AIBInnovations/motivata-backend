@@ -2,6 +2,7 @@ export const ADMIN_PAGE_KEYS = [
   "dashboard",
   "events",
   "enrollments",
+  "payments",
   "users",
   "admins",
   "job-posts",

@@ -3,6 +3,7 @@
  * @module controllers/razorpay
  */
 
+import { markPaymentSuccessful, fulfilPayment } from "./razorpay.webhook.js";
 import { razorpayInstance } from "../../utils/razorpay.util.js";
 import Payment from "../../schema/Payment.schema.js";
 import Event from "../../schema/Event.schema.js";
@@ -872,9 +873,13 @@ export const getPaymentStatus = async (req, res) => {
 
         // If order status changed, update our record
         if (razorpayOrder.status === "paid") {
+          const purchaseDateTime = new Date(razorpayOrder.created_at * 1000);
+          await markPaymentSuccessful(payment, { purchaseDateTime });
           payment.status = "SUCCESS";
-          payment.purchaseDateTime = new Date(razorpayOrder.created_at * 1000);
-          await payment.save();
+          payment.purchaseDateTime = purchaseDateTime;
+          fulfilPayment(payment._id).catch((error) => {
+            console.error("[FULFILMENT] Could not start from status check:", error.message);
+          });
         }
       } catch (rzError) {
         console.error("Razorpay fetch error:", rzError);

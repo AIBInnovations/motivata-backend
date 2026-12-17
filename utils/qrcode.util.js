@@ -3,6 +3,7 @@
  * @module utils/qrcode
  */
 
+import { ticketLinkHost } from './ticketLink.util.js';
 import QRCode from 'qrcode';
 import cloudinary from '../config/cloudinary.config.js';
 
@@ -25,7 +26,7 @@ export const generateTicketQRCode = async ({
   userId,
   eventId,
   phone,
-  baseUrl = 'https://motivata.synquic.com'
+  baseUrl = ticketLinkHost()
 }) => {
   try {
     console.log(`[QR-UTIL] Generating QR code for ticket: ${phone}`);
@@ -178,7 +179,7 @@ export const uploadQRCodeToCloudinary = async ({
 export const generateVoucherQRCode = async ({
   phone,
   voucherCode,
-  baseUrl = 'https://motivata.synquic.com'
+  baseUrl = ticketLinkHost()
 }) => {
   try {
     console.log(`[QR-UTIL] Generating voucher QR code for phone: ${phone}`);

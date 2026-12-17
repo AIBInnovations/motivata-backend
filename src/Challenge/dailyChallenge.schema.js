@@ -36,6 +36,13 @@ const dailyChallengeSchema = new mongoose.Schema(
       default: null,
     },
 
+    imageUrl: {
+      type: String,
+      trim: true,
+      maxlength: [1000, "Image URL is too long"],
+      default: null,
+    },
+
     isActive: {
       type: Boolean,
       default: true,
