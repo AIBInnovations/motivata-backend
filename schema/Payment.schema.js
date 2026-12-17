@@ -5,6 +5,19 @@
 
 import mongoose from 'mongoose';
 
+const fulfilmentSchema = new mongoose.Schema({
+  status: {
+    type: String,
+    enum: ['PENDING', 'PROCESSING', 'DONE', 'FAILED'],
+    required: true
+  },
+  attempts: { type: Number, default: 0 },
+  lockedAt: { type: Date, default: null },
+  nextAttemptAt: { type: Date, default: null },
+  completedAt: { type: Date, default: null },
+  lastError: { type: String, default: null }
+}, { _id: false });
+
 const paymentSchema = new mongoose.Schema({
   /**
    * Razorpay order ID
@@ -51,7 +64,7 @@ const paymentSchema = new mongoose.Schema({
     type: String,
     required: [true, 'Payment type is required'],
     enum: {
-      values: ['EVENT', 'SESSION', 'MEMBERSHIP', 'MEMBERSHIP_REQUEST', 'SERVICE', 'OTHER', 'PRODUCT', 'SOS'],
+      values: ['EVENT', 'SESSION', 'MEMBERSHIP', 'MEMBERSHIP_REQUEST', 'FEATURE_REQUEST', 'SERVICE', 'OTHER', 'PRODUCT', 'SOS'],
       message: '{VALUE} is not a valid payment type'
     }
   },
@@ -184,6 +197,11 @@ const paymentSchema = new mongoose.Schema({
     type: String,
     trim: true,
     default: null
+  },
+
+  fulfilment: {
+    type: fulfilmentSchema,
+    default: undefined
   }
 }, {
   timestamps: true
@@ -202,6 +220,7 @@ paymentSchema.index({ serviceOrderId: 1, status: 1 });
 paymentSchema.index({ phone: 1, status: 1 });
 paymentSchema.index({ purchaseDateTime: -1 });
 paymentSchema.index({ createdAt: -1 });
+paymentSchema.index({ 'fulfilment.status': 1, 'fulfilment.nextAttemptAt': 1 }, { sparse: true });
 
 /**
  * Compound index for user and coupon usage tracking

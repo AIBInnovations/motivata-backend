@@ -3,6 +3,7 @@
  * @module controllers/session/payment
  */
 
+import { markPaymentSuccessful, fulfilPayment } from "../razorpay/razorpay.webhook.js";
 import { razorpayInstance } from "../../utils/razorpay.util.js";
 import Payment from "../../schema/Payment.schema.js";
 import Session from "../../schema/Session.schema.js";
@@ -279,9 +280,10 @@ export const getSessionPaymentStatus = async (req, res) => {
         const razorpayOrder = await razorpayInstance.orders.fetch(orderId);
 
         if (razorpayOrder.status === "paid") {
+          const purchaseDateTime = new Date(razorpayOrder.created_at * 1000);
+          await markPaymentSuccessful(payment, { purchaseDateTime });
           payment.status = "SUCCESS";
-          payment.purchaseDateTime = new Date(razorpayOrder.created_at * 1000);
-          await payment.save();
+          payment.purchaseDateTime = purchaseDateTime;
 
           // Also update the SessionBooking if it's still pending
           if (booking && booking.paymentStatus !== "paid") {
@@ -290,6 +292,8 @@ export const getSessionPaymentStatus = async (req, res) => {
             await booking.save();
             console.log("[SESSION-PAYMENT] Synced booking status to paid/confirmed via Razorpay check:", booking.bookingReference);
           }
+
+          await fulfilPayment(payment._id);
         }
       } catch (rzError) {
         console.error("[SESSION-PAYMENT] Razorpay fetch error:", rzError);
