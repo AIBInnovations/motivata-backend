@@ -2,6 +2,9 @@ import axios from "axios";
 import Session from "../schema/Session.schema.js";
 
 const DEFAULT_SESSION_MINUTES = 60;
+const MIN_BOOKING_NOTICE_MS = 5 * 60 * 1000;
+const EVENT_URI_PATTERN = /^https:\/\/api\.calendly\.com\/scheduled_events\/[A-Za-z0-9-]+$/;
+const INVITEE_URI_PATTERN = /^https:\/\/api\.calendly\.com\/scheduled_events\/[A-Za-z0-9-]+\/invitees\/[A-Za-z0-9-]+$/;
 
 const lastSegment = (uri) =>
   String(uri || "")
@@ -31,14 +34,17 @@ export const fetchCalendlyInviteeDetails = async (inviteeUuidOrUri) => {
   const pat = process.env.CALENDLY_PAT;
   const inviteeUuid = lastSegment(inviteeUuidOrUri);
   if (!pat || !inviteeUuid) return null;
+  const inviteeUrl = INVITEE_URI_PATTERN.test(inviteeUuidOrUri)
+    ? inviteeUuidOrUri
+    : `https://api.calendly.com/event_invitees/${encodeURIComponent(inviteeUuid)}`;
   try {
-    const { data } = await axios.get(`https://api.calendly.com/event_invitees/${inviteeUuid}`, {
+    const { data } = await axios.get(inviteeUrl, {
       headers: { Authorization: `Bearer ${pat}` },
       timeout: 5000,
     });
     const invitee = data?.resource;
     const eventUri = invitee?.event;
-    if (!eventUri) return null;
+    if (!EVENT_URI_PATTERN.test(eventUri || "")) return null;
     const { data: eventData } = await axios.get(eventUri, {
       headers: { Authorization: `Bearer ${pat}` },
       timeout: 5000,
@@ -55,6 +61,17 @@ export const fetchCalendlyInviteeDetails = async (inviteeUuidOrUri) => {
     console.warn("[CALENDLY] Could not fetch invitee details:", err.message);
     return null;
   }
+};
+
+export const resolveCalendlySchedule = async ({ inviteeUri, clientTime, now = new Date() }) => {
+  const details = inviteeUri ? await fetchCalendlyInviteeDetails(inviteeUri) : null;
+  if (details) return { ...details, verified: true };
+
+  const startTime = clientTime ? new Date(clientTime) : null;
+  if (!startTime || Number.isNaN(startTime.getTime())) return null;
+  if (startTime.getTime() - now.getTime() < MIN_BOOKING_NOTICE_MS) return null;
+
+  return { startTime, inviteeUri: inviteeUri || undefined, oldInviteeUri: null, joinUrl: null, verified: false };
 };
 
 export const sessionMinutesFor = async (booking) => {

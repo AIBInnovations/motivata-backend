@@ -53,6 +53,27 @@ export const loginLimiter = rateLimit({
   ),
 });
 
+export const otpSendLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 10 * 60 * 1000,
+  limit: 5,
+  keyGenerator: (req) => `otp-send:${req.body.phone}`,
+  handler: tooManyRequests(
+    "Too many OTP requests for this number. Please try again in 10 minutes."
+  ),
+});
+
+export const otpVerifyLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `otp-verify:${req.otpChallenge.phone}`,
+  handler: tooManyRequests(
+    "Too many wrong OTP attempts. Please try again after an hour."
+  ),
+});
+
 /**
  * Public form submissions — membership, Doer, Motivata Blend, Round Table,
  * feature requests. A real person submits once, maybe twice if they made a
@@ -101,6 +122,8 @@ export const generalLimiter = rateLimit({
 
 export default {
   loginLimiter,
+  otpSendLimiter,
+  otpVerifyLimiter,
   publicFormLimiter,
   codeCheckLimiter,
   generalLimiter,

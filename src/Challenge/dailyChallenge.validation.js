@@ -29,6 +29,10 @@ const entryFields = {
     "string.max": "Description cannot exceed 2000 characters",
   }),
   icon: iconField,
+  imageUrl: Joi.string().trim().uri({ scheme: ["https"] }).max(1000).optional().allow(null, "").messages({
+    "string.uri": "Image must be a valid https link",
+    "string.uriCustomScheme": "Image must be a valid https link",
+  }),
   isActive: Joi.boolean().optional(),
 };
 

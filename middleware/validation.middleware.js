@@ -234,6 +234,27 @@ export const userSchemas = {
     password: schemas.password.required(),
   }),
 
+  otpSend: Joi.object({
+    phone: Joi.string()
+      .pattern(/^[6-9][0-9]{9}$/)
+      .required()
+      .messages({ "string.pattern.base": "Please enter a valid 10-digit mobile number" }),
+  }),
+
+  otpVerify: Joi.object({
+    challenge: Joi.string().max(2000).required(),
+    otp: Joi.string()
+      .pattern(/^[0-9]{4,6}$/)
+      .required()
+      .messages({ "string.pattern.base": "Please enter a valid OTP" }),
+  }),
+
+  otpRegister: Joi.object({
+    registrationToken: Joi.string().max(2000).required(),
+    name: schemas.name.required(),
+    email: schemas.email.required(),
+  }),
+
   /**
    * User login schema (email)
    */
@@ -647,7 +668,10 @@ export const paymentSchemas = {
     status: Joi.string()
       .valid("PENDING", "SUCCESS", "FAILED", "REFUNDED")
       .optional(),
-    type: Joi.string().valid("EVENT", "SESSION", "MEMBERSHIP", "OTHER", "PRODUCT").optional(),
+    type: Joi.string()
+      .valid("EVENT", "SESSION", "MEMBERSHIP", "MEMBERSHIP_REQUEST", "FEATURE_REQUEST", "SERVICE", "OTHER", "PRODUCT", "SOS")
+      .optional(),
+    fulfilment: Joi.string().valid("PENDING", "PROCESSING", "DONE", "FAILED").optional(),
     eventId: schemas.mongoId.optional(),
     sessionId: schemas.mongoId.optional(),
     paymentMethod: Joi.string().valid("CASH", "RAZORPAY").optional(),

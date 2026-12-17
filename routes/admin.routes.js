@@ -62,13 +62,18 @@ router.use("/analytics", guardAdminPage(["dashboard"]));
 router.use("/events", guardAdminPage(["events"], { readsOpen: true }));
 router.use("/coupons", guardAdminPage(["coupons"]));
 router.use("/vouchers", guardAdminPage(["vouchers"]));
-router.use("/payments", guardAdminPage(["enrollments", "dashboard"]));
+router.use("/payments", guardAdminPage(["payments", "enrollments", "dashboard"]));
 router.use("/enrollments", guardAdminPage(["enrollments"]));
 router.use("/tickets", guardAdminPage(["scan-qr", "ticket-reshare", "enrollments"]));
 router.use("/sessions", guardAdminPage(["sessions"]));
 router.use("/calendly", guardAdminPage(["sessions"]));
 router.use("/sos", guardAdminPage(["quizes", "sos-articles", "daily-sos", "qol-factors"]));
-router.use("/challenges", guardAdminPage(["challenges", "daily-challenges", "challenge-rewards"], { readsOpen: true }));
+const CHALLENGE_PAGES = ["challenges", "daily-challenges", "challenge-rewards"];
+const guardChallengePages = guardAdminPage(CHALLENGE_PAGES, { readsOpen: true });
+const guardRewardRedeem = guardAdminPage([...CHALLENGE_PAGES, "scan-qr"]);
+router.use("/challenges", (req, res, next) =>
+  (req.path === "/rewards/redeem" ? guardRewardRedeem : guardChallengePages)(req, res, next)
+);
 router.use("/polls", guardAdminPage(["polls"]));
 router.use("/cash", guardAdminPage(["cashtickets"]));
 router.use("/offline-cash", guardAdminPage(["cashtickets"]));

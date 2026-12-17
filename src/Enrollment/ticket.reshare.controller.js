@@ -4,6 +4,7 @@
  * @module controllers/ticketReshare
  */
 
+import { ticketLinkHost } from '../../utils/ticketLink.util.js';
 import EventEnrollment from '../../schema/EventEnrollment.schema.js';
 import CashEventEnrollment from '../../schema/CashEventEnrollment.schema.js';
 import Event from '../../schema/Event.schema.js';
@@ -320,8 +321,8 @@ export const reshareTicket = async (req, res) => {
 
     // Generate QR code URL for the ticket
     const qrScanUrl = enrollmentType === 'ONLINE'
-      ? `https://motivata.synquic.com/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${event._id.toString()}&phone=${normalizedPhone}`
-      : `https://motivata.synquic.com/api/app/tickets/cash/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${event._id.toString()}&phone=${normalizedPhone}`;
+      ? `${ticketLinkHost()}/api/app/tickets/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${event._id.toString()}&phone=${normalizedPhone}`
+      : `${ticketLinkHost()}/api/app/tickets/cash/qr-scan?enrollmentId=${enrollment._id.toString()}&userId=${user._id.toString()}&eventId=${event._id.toString()}&phone=${normalizedPhone}`;
 
     console.log('[RESHARE] QR Scan URL:', qrScanUrl);
 
@@ -596,8 +597,8 @@ export const bulkReshareTickets = async (req, res) => {
         // Generate and send ticket (simplified for bulk)
         const eventName = event.name || event.title || 'Event';
         const qrScanUrl = enrollmentType === 'ONLINE'
-          ? `https://motivata.synquic.com/api/app/tickets/qr-scan?enrollmentId=${enrollment._id}&userId=${user._id}&eventId=${event._id}&phone=${normalizedPhone}`
-          : `https://motivata.synquic.com/api/app/tickets/cash/qr-scan?enrollmentId=${enrollment._id}&userId=${user._id}&eventId=${event._id}&phone=${normalizedPhone}`;
+          ? `${ticketLinkHost()}/api/app/tickets/qr-scan?enrollmentId=${enrollment._id}&userId=${user._id}&eventId=${event._id}&phone=${normalizedPhone}`
+          : `${ticketLinkHost()}/api/app/tickets/cash/qr-scan?enrollmentId=${enrollment._id}&userId=${user._id}&eventId=${event._id}&phone=${normalizedPhone}`;
 
         // Generate QR code (simpler for bulk operations)
         const ticketBuffer = await generateTicketQRCode({

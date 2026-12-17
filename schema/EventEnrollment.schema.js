@@ -26,6 +26,11 @@ const eventEnrollmentSchema = new mongoose.Schema(
       trim: true,
     },
 
+    fulfilledOrderIds: {
+      type: [String],
+      default: undefined,
+    },
+
     /**
      * User who enrolled
      */

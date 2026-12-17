@@ -12,12 +12,13 @@ import { buildPaginationOptions, buildPaginationMeta } from "../shared/paginatio
 import { sendNewSessionNotification } from "../../utils/fcm.util.js";
 import UserSOSProgress from "../Quiz/schemas/userSOSProgress.schema.js";
 import {
+  bookingGrantsCalendlyLink,
   bookingGrantsMeetingLink,
   normalizeFocusArea,
   stripMeetingLink,
 } from "../../utils/sessionAccess.util.js";
 import {
-  fetchCalendlyInviteeDetails,
+  resolveCalendlySchedule,
   scheduleBookingFromCalendly,
 } from "../../utils/calendlyBooking.util.js";
 import { maskCreators } from "../shared/creatorMask.util.js";
@@ -1052,12 +1053,10 @@ export const getUserBookings = async (req, res) => {
       }
       if (!grantsLink) delete bookingObj.joinUrl;
 
-      // Only include calendlyLink if booking is confirmed and paid
-      if (bookingObj.sessionId && bookingObj.status === "confirmed") {
-        // Keep calendlyLink for confirmed bookings
-      } else if (bookingObj.sessionId) {
-        // Remove calendlyLink for non-confirmed bookings
+      if (bookingObj.sessionId && !bookingGrantsCalendlyLink(bookingObj)) {
         delete bookingObj.sessionId.calendlyLink;
+      }
+      if (bookingObj.sessionId && bookingObj.status !== "confirmed") {
         delete bookingObj.sessionId.hostEmail;
         delete bookingObj.sessionId.hostPhone;
       }
@@ -1105,10 +1104,11 @@ export const getBookingById = async (req, res) => {
     }
     if (!grantsLink) delete bookingObj.joinUrl;
 
-    // Only include calendlyLink if booking is confirmed
+    if (bookingObj.sessionId && !bookingGrantsCalendlyLink(bookingObj)) {
+      delete bookingObj.sessionId.calendlyLink;
+    }
     if (bookingObj.sessionId && bookingObj.status !== "confirmed") {
       // Remove sensitive session info for non-confirmed bookings
-      delete bookingObj.sessionId.calendlyLink;
       delete bookingObj.sessionId.hostEmail;
       delete bookingObj.sessionId.hostPhone;
     }
@@ -1289,32 +1289,28 @@ export const confirmSessionSchedule = async (req, res) => {
       return responseUtil.badRequest(res, "Booking is not in a schedulable state");
     }
 
-    const scheduled = scheduledAt ? new Date(scheduledAt) : new Date();
-    if (Number.isNaN(scheduled.getTime())) {
-      return responseUtil.badRequest(res, "Invalid scheduled time");
+    const details = await resolveCalendlySchedule({
+      inviteeUri: calendlyEventUri,
+      clientTime: scheduledAt,
+    });
+
+    if (!details || (booking.status === "scheduled" && !details.verified)) {
+      return responseUtil.success(res, "Schedule will sync from Calendly shortly", {
+        booking: {
+          _id: booking._id,
+          status: booking.status,
+          scheduledSlot: booking.scheduledSlot || null,
+          joinUrl: booking.joinUrl || null,
+        },
+      });
     }
 
-    if (booking.status === "scheduled") {
-      const details = calendlyEventUri ? await fetchCalendlyInviteeDetails(calendlyEventUri) : null;
-      if (!details) {
-        return responseUtil.success(res, "Schedule will sync from Calendly shortly", {
-          booking: {
-            _id: booking._id,
-            status: booking.status,
-            scheduledSlot: booking.scheduledSlot,
-            joinUrl: booking.joinUrl || null,
-          },
-        });
-      }
-      const decision = await scheduleBookingFromCalendly(booking, details);
-      if (!decision.allowed) {
-        return responseUtil.badRequest(res, "This session is already scheduled for an upcoming time");
-      }
-    } else {
-      await booking.schedule(scheduled, calendlyEventUri || undefined);
+    const decision = await scheduleBookingFromCalendly(booking, details);
+    if (!decision.allowed) {
+      return responseUtil.badRequest(res, "This session is already scheduled for an upcoming time");
     }
 
-    console.log("[Session] Booking scheduled by user:", bookingId, "at:", scheduled);
+    console.log("[Session] Booking scheduled by user:", bookingId, "at:", booking.scheduledSlot);
 
     return responseUtil.success(res, "Session scheduled successfully", {
       booking: {
