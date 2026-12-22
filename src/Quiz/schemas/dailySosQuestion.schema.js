@@ -115,6 +115,17 @@ dailySosQuestionSchema.statics.findByDateKey = function (dateKey) {
   return this.findOne({ dateKey, isActive: true, isDeleted: false });
 };
 
+const dayNumber = (dateKey) => Math.floor(Date.parse(`${dateKey}T00:00:00Z`) / 86400000);
+
+dailySosQuestionSchema.statics.findForDay = async function (dateKey) {
+  const scheduled = await this.findByDateKey(dateKey);
+  if (scheduled) return scheduled;
+  const pool = await this.find({ isActive: true, dateKey: { $lt: dateKey } }).sort({ dateKey: 1 }).select("_id").lean();
+  if (pool.length === 0) return null;
+  const index = ((dayNumber(dateKey) % pool.length) + pool.length) % pool.length;
+  return this.findById(pool[index]._id);
+};
+
 dailySosQuestionSchema.statics.findInRange = function (fromKey, toKey) {
   return this.find({ dateKey: { $gte: fromKey, $lte: toKey }, isDeleted: false }).sort({
     dateKey: 1,

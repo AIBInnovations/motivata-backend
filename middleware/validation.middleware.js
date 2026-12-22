@@ -1918,6 +1918,13 @@ export const userMembershipSchemas = {
     adminNotes: Joi.string().trim().max(1000).optional(),
   }),
 
+  createAdminBulk: Joi.object({
+    phones: Joi.array().items(Joi.string().trim().max(20)).min(1).max(500).required(),
+    membershipPlanId: schemas.mongoId.required(),
+    amountPaid: Joi.number().min(0).optional(),
+    adminNotes: Joi.string().trim().max(1000).optional(),
+  }),
+
   /**
    * Create payment order for membership (in-app/website)
    */

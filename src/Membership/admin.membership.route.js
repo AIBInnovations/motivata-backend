@@ -21,6 +21,7 @@ import {
   deleteMembershipPlan,
   restoreMembershipPlan,
   createUserMembershipAdmin,
+  createUserMembershipsBulkAdmin,
   getAllUserMemberships,
   getUserMembershipById,
   extendUserMembership,
@@ -122,6 +123,12 @@ router.post(
   '/user-memberships',
   validateBody(userMembershipSchemas.createAdmin),
   createUserMembershipAdmin
+);
+
+router.post(
+  '/user-memberships/bulk',
+  validateBody(userMembershipSchemas.createAdminBulk),
+  createUserMembershipsBulkAdmin
 );
 
 /**

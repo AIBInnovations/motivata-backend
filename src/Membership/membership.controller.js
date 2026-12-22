@@ -1574,6 +1574,84 @@ export const getMembershipStats = async (req, res) => {
   }
 };
 
+const BULK_PHONE_PATTERN = /^[6-9]\d{9}$/;
+
+export const createUserMembershipsBulkAdmin = async (req, res) => {
+  try {
+    const { phones, membershipPlanId, amountPaid, adminNotes } = req.body;
+
+    const plan = await MembershipPlan.findOne({ _id: membershipPlanId, isDeleted: false });
+    if (!plan) {
+      return responseUtil.notFound(res, "Membership plan not found");
+    }
+    const canPurchase = plan.canBePurchased();
+    if (!canPurchase.canPurchase) {
+      return responseUtil.badRequest(res, canPurchase.reason);
+    }
+
+    const invalid = [];
+    const unique = [];
+    const seen = new Set();
+    for (const raw of phones) {
+      const digits = String(raw || "").replace(/\D/g, "");
+      const phone = digits.slice(-10);
+      if (!BULK_PHONE_PATTERN.test(phone)) {
+        invalid.push(String(raw));
+        continue;
+      }
+      if (seen.has(phone)) continue;
+      seen.add(phone);
+      unique.push(phone);
+    }
+
+    const created = [];
+    const skipped = [];
+    for (const phone of unique) {
+      const active = await UserMembership.findActiveMembership(phone);
+      if (active) {
+        skipped.push({ phone, reason: `Already active: ${active.membershipPlanId?.name || active.planSnapshot?.name || "membership"}` });
+        continue;
+      }
+      const user = await User.findOne({ phone, isDeleted: false }).select("_id").lean();
+      const membership = new UserMembership({
+        phone,
+        userId: user?._id,
+        membershipPlanId: plan._id,
+        orderId: `ADMIN_BULK_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+        purchaseMethod: "ADMIN",
+        amountPaid: amountPaid !== undefined ? amountPaid : 0,
+        ...membershipPeriod(plan),
+        status: "ACTIVE",
+        paymentStatus: "SUCCESS",
+        planSnapshot: {
+          name: plan.name,
+          description: plan.description,
+          durationInDays: plan.durationInDays,
+          perks: plan.perks,
+          metadata: plan.metadata,
+        },
+        adminNotes: adminNotes || "Added from a member list",
+        createdBy: req.user?._id,
+      });
+      await membership.save();
+      await plan.incrementPurchaseCount();
+      created.push({ phone, hasAppAccount: !!user });
+    }
+
+    console.log("[USER-MEMBERSHIP] Bulk add:", { plan: plan.name, created: created.length, skipped: skipped.length, invalid: invalid.length });
+
+    return responseUtil.created(res, `Added ${created.length} memberships`, {
+      plan: { _id: plan._id, name: plan.name },
+      created,
+      skipped,
+      invalid,
+    });
+  } catch (error) {
+    console.error("[USER-MEMBERSHIP] Bulk add error:", error.message);
+    return responseUtil.internalError(res, "Failed to add memberships", error.message);
+  }
+};
+
 export const getMyAccess = async (req, res) => {
   try {
     const [accessTier, locks] = await Promise.all([getAccessTier(req.user), getPaywallLocks()]);

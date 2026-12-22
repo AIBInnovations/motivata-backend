@@ -4,6 +4,7 @@ import User from "../../schema/User.schema.js";
 import Connect from "../../schema/Connect.schema.js";
 import responseUtil from "../../utils/response.util.js";
 import { getAccessTier } from "../../middleware/membership.middleware.js";
+import { isGateLocked } from "../FeatureAccess/paywallGates.js";
 import { notifyUsers, notifyAllUsers } from "../../services/userNotification.service.js";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -34,7 +35,7 @@ const paginationOf = (page, limit, totalCount) => {
 
 const requireDoerOrMember = async (req, res) => {
   const tier = await getAccessTier(req.user);
-  if (tier === "NONE") {
+  if (tier === "NONE" && (await isGateLocked("GATE_COMMUNITY"))) {
     responseUtil.forbidden(res, "Only Doers and Members can post here. Become a Doer to join in.", "MEMBERSHIP_REQUIRED");
     return null;
   }

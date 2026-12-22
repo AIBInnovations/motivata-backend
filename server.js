@@ -77,9 +77,11 @@ const startServer = async () => {
       startPaymentRetryJob();
     }
 
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       console.log(`> Server is running on port ${PORT}`);
     });
+    server.keepAliveTimeout = 65 * 1000;
+    server.headersTimeout = 66 * 1000;
   } catch (error) {
     console.error("> Failed to start server:", error);
     process.exit(1);

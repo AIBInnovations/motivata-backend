@@ -1931,7 +1931,7 @@ export const deleteDailyQuestion = async (req, res) => {
 export const getTodayDailyQuestion = async (req, res) => {
   try {
     const today = dateKeyIST();
-    const question = await DailySOSQuestion.findByDateKey(today);
+    const question = await DailySOSQuestion.findForDay(today);
 
     if (!question) {
       return responseUtil.success(res, "No question scheduled for today", {
@@ -1963,7 +1963,7 @@ export const getTodayDailyQuestion = async (req, res) => {
 export const submitDailyAnswer = async (req, res) => {
   try {
     const today = dateKeyIST();
-    const question = await DailySOSQuestion.findByDateKey(today);
+    const question = await DailySOSQuestion.findForDay(today);
 
     if (!question) {
       return responseUtil.notFound(res, "No question is scheduled for today");
